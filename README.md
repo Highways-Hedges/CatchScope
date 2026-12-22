@@ -1,0 +1,60 @@
+# CatchScope
+
+Open source video and image capture for endoscopy: bronchoscopy, gastroscopy,
+colonoscopy and laparoscopy. It runs on Linux, Windows and macOS.
+
+**Status: pre-alpha (phase 0, foundations).** The app opens a window and shows a
+test picture. It cannot capture from a real device yet and must not be used
+with patients.
+
+## Intended use
+
+CatchScope records, stores and reports the pictures an endoscope produces. It
+is a documentation tool. It does not diagnose, does not measure for treatment
+and does not control the endoscope. The live clinical picture must always come
+from the endoscope's own monitor.
+
+CatchScope comes with no warranty. A hospital that uses it is responsible for
+checking it in its own setting. See [docs/intended-use.md](docs/intended-use.md).
+
+## What it will do
+
+- Live preview, still capture and crash-safe video recording from any common
+  video output (HDMI, DVI, SDI, DisplayPort, VGA, component, S-Video,
+  composite, USB, network streams) through most capture cards.
+- Patient and consultant details, with a worklist from a hospital management
+  system or typed in by hand.
+- Structured reports per procedure with chosen images, signed and saved as PDF.
+- Export of a self-contained patient copy to CD, DVD or pen drive.
+- A link to a hospital management system: patients in, reports and key images
+  out. Works alone when there is no link.
+
+The order of work is in [docs/roadmap.md](docs/roadmap.md).
+
+## Run it from source
+
+You need Python 3.11 or later.
+
+```
+python -m venv .venv
+.venv/bin/pip install -e ".[dev]"        # Windows: .venv\Scripts\pip
+.venv/bin/catchscope
+```
+
+On Linux, Qt needs a few system libraries:
+`sudo apt install libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3`.
+
+## Test it
+
+```
+.venv/bin/ruff check .
+.venv/bin/pytest
+```
+
+Tests use a virtual camera (`catchscope.capture.VirtualCamera`), so no capture
+hardware or screen is needed.
+
+## Licence
+
+GNU General Public License, version 3 or later. See [LICENSE](LICENSE).
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first.
