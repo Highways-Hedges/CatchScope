@@ -60,7 +60,7 @@ python -m venv .venv
 ```
 
 On Linux, Qt needs a few system libraries:
-`sudo apt install libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3`.
+`sudo apt install libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libva2 libva-drm2 libpulse0 libxrandr2 libxrender1`.
 
 ## Test it
 

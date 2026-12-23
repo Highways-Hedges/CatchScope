@@ -308,7 +308,8 @@ class CaptureScreen(Screen):
         path = case.folder / f"video {number:02d} {uuid.uuid4().hex[:6]}{EXTENSION}"
         try:
             self.recorder.start(path, frame.size(), self.ctx.source.info().fps or 25)
-        except (OSError, ValueError, RuntimeError) as err:
+        except (OSError, ValueError, RuntimeError, ImportError) as err:
+            # ImportError: on Linux the video libraries listed in the README are missing.
             self.ctx.toast(f"Recording could not start: {err}")
             return
         self._clock.start()
