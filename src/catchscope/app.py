@@ -30,20 +30,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
-    from catchscope.capture.virtual_camera import VirtualCamera
     from catchscope.ui.main_window import MainWindow
 
     app = QApplication.instance() or QApplication([APP_NAME])
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
 
-    # Phase 0 has no capture backends yet, so the window shows the test picture.
-    camera = VirtualCamera()
-    window = MainWindow(camera)
+    load_font(app)
+    window = MainWindow()
     window.show()
-    camera.start()
     if args.quit_after_ms:
         QTimer.singleShot(args.quit_after_ms, app.quit)
-    code = app.exec()
-    camera.stop()
-    return code
+    return app.exec()
+
+
+def load_font(app) -> None:
+    """Use the bundled Anek Latin font. The app still works if it is missing."""
+    from pathlib import Path
+
+    from PySide6.QtGui import QFont, QFontDatabase
+
+    from catchscope.theme import FONT_FAMILY
+
+    path = Path(__file__).parent / "assets" / "AnekLatin.ttf"
+    if path.exists() and QFontDatabase.addApplicationFont(str(path)) >= 0:
+        font = QFont(FONT_FAMILY)
+        font.setPixelSize(16)
+        app.setFont(font)

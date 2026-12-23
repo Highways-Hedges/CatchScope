@@ -3,9 +3,24 @@
 Open source video and image capture for endoscopy: bronchoscopy, gastroscopy,
 colonoscopy and laparoscopy. It runs on Linux, Windows and macOS.
 
-**Status: pre-alpha (phase 0, foundations).** The app opens a window and shows a
-test picture. It cannot capture from a real device yet and must not be used
-with patients.
+**Status: pre-alpha.** The redesigned interface is in place and can be tried
+with a drawn demo picture. It is not ready for patients.
+
+What works today:
+
+- Six themes (Theatre is the default). The area around the live picture stays black in all of them.
+- The five steps of a case: Patient, Capture, Pick, Report, Hand over.
+- Photos, saved at once as lossless PNG files, and a view map that fills as you go.
+- Arrows and circles on a copy of a picture, a report with tap-to-write findings, sign and amend, PDF.
+- Copy to a pen drive or folder with a small viewer, and printing on A4.
+
+What does not work yet:
+
+- Video recording.
+- Capture cards beyond what the computer lists as a camera (that path is untested on real hardware).
+- Saving the case list between runs, logins, CD or DVD burning, and the hospital system link.
+- The patients on the list are samples. The organ maps and the ready-made report
+  sentences are drafts awaiting a consultant's check.
 
 ## Intended use
 

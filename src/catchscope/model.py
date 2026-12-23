@@ -1,0 +1,270 @@
+"""What the app knows while it runs: today's list, the open case, its pictures."""
+
+from __future__ import annotations
+
+import os
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QStandardPaths, Signal
+from PySide6.QtGui import QImage
+
+from catchscope.capture.demo_scope import demo_image
+from catchscope.organs import PROCEDURES, Procedure, sentence_for, toggle_finding
+
+WAITING, REPORT_DUE, DONE = "Waiting", "Report due", "Done"
+MARK_KINDS = ("arrow", "circle")
+
+
+def data_dir() -> Path:
+    """Where cases are kept. CATCHSCOPE_DATA overrides it (tests use this)."""
+    override = os.environ.get("CATCHSCOPE_DATA")
+    if override:
+        return Path(override)
+    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+    return Path(base or Path.home() / ".catchscope")
+
+
+def safe_name(text: str) -> str:
+    """Text that is safe as a file or folder name on every system."""
+    cleaned = re.sub(r"[^A-Za-z0-9 _.-]+", "", text).strip(" .")
+    return cleaned[:60] or "unnamed"
+
+
+@dataclass
+class Mark:
+    kind: str  # "arrow" or "circle"
+    x: float  # 0..120 across the picture
+    y: float  # 0..100 down the picture
+
+
+@dataclass
+class Shot:
+    id: str
+    site: int
+    image: QImage
+    name: str
+    path: Path | None = None  # None for sample pictures, which are never saved
+    star: bool = False
+    note: str = ""
+    marks: list[Mark] = field(default_factory=list)
+
+    @property
+    def caption(self) -> str:
+        return self.note or self.name
+
+
+@dataclass
+class Case:
+    name: str = ""
+    age_sex: str = ""
+    number: str = ""
+    proc: str = "egd"
+    consultant: str = ""
+    referred_by: str = ""
+    reason: str = ""
+    when: str = ""
+    sample: bool = False
+    shots: list[Shot] = field(default_factory=list)
+    finds: dict[str, list[str]] = field(default_factory=dict)
+    texts: dict[str, str] = field(default_factory=dict)
+    conclusion: str = ""
+    signed: bool = False
+    signed_at: datetime | None = None
+    started: bool = False
+    day: date = field(default_factory=date.today)
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+
+    @property
+    def procedure(self) -> Procedure:
+        return PROCEDURES[self.proc]
+
+    @property
+    def ready(self) -> bool:
+        """A name and a hospital number are needed before the camera opens."""
+        return bool(self.name.strip() and self.number.strip())
+
+    @property
+    def initials(self) -> str:
+        words = self.name.split()
+        return "".join(w[0] for w in words)[:2].upper() if words else "?"
+
+    @property
+    def status(self) -> str:
+        if self.signed:
+            return DONE
+        return REPORT_DUE if (self.started or self.shots) else WAITING
+
+    @property
+    def folder(self) -> Path:
+        return data_dir() / "cases" / f"{self.day.isoformat()} {safe_name(self.number)} {self.id}"
+
+    def done_sites(self) -> set[int]:
+        return {s.site for s in self.shots}
+
+    def next_site(self) -> int:
+        done = self.done_sites()
+        n = len(self.procedure.sites)
+        return next((k for k in range(n) if k not in done), n - 1)
+
+    def starred(self) -> list[Shot]:
+        return [s for s in self.shots if s.star]
+
+    def star_one_of_each(self) -> None:
+        seen: set[int] = set()
+        for s in self.shots:
+            s.star = s.site not in seen
+            seen.add(s.site)
+
+    def set_procedure(self, key: str) -> None:
+        if key == self.proc:
+            return
+        if key not in PROCEDURES:
+            raise ValueError(f"no procedure called {key!r}")
+        self.proc = key
+        self.shots.clear()
+        self.finds.clear()
+        self.texts.clear()
+        self.signed = False
+
+    def tap_finding(self, group: str, option: str) -> None:
+        chosen = toggle_finding(self.finds.get(group, []), option)
+        self.finds[group] = chosen
+        self.texts[group] = sentence_for(chosen)
+        self.signed = False
+
+    def all_normal(self) -> None:
+        for group, _ in self.procedure.groups:
+            self.finds[group] = ["Normal"]
+            self.texts[group] = sentence_for(["Normal"])
+        self.signed = False
+
+    def report_lines(self) -> list[tuple[str, str]]:
+        return [
+            (g, self.texts[g]) for g, _ in self.procedure.groups if self.texts.get(g, "").strip()
+        ]
+
+
+_SAMPLES = (
+    ("4:00 PM", "Kiran Joshi", "58, male", "H-20411", "colo", "Dr Negi", DONE),
+    ("4:45 PM", "Farah Khan", "34, female", "H-20398", "egd", "Dr Rao", REPORT_DUE),
+    ("5:30 PM", "Asha Verma", "46, female", "H-20417", "egd", "Dr Rao", WAITING),
+    ("6:00 PM", "Joseph Lobo", "63, male", "H-20420", "bron", "Dr Fernandes", WAITING),
+    ("6:30 PM", "Meena Pillai", "51, female", "H-20388", "colo", "Dr Rao", WAITING),
+    ("7:15 PM", "Tashi Dorje", "29, male", "H-20425", "lap", "Dr Negi", WAITING),
+)
+CONSULTANTS = ("Dr Rao", "Dr Negi", "Dr Fernandes")
+
+
+def sample_cases() -> list[Case]:
+    """Invented patients, so the app can be tried before it is linked to anything."""
+    cases = []
+    for k, (when, name, age, number, proc, doc, status) in enumerate(_SAMPLES):
+        case = Case(
+            name=name, age_sex=age, number=number, proc=proc, consultant=doc, when=when, sample=True
+        )
+        if status != WAITING:
+            for j, site in enumerate(case.procedure.sites):
+                case.shots.append(
+                    Shot(
+                        id=f"s{k}_{j}",
+                        site=j,
+                        image=demo_image(site.look, 480, 2 + j, k),
+                        name=site.name,
+                        star=j % 3 == 0,
+                    )
+                )
+            case.started = True
+            if status == DONE:
+                case.all_normal()
+                case.signed = True
+                case.signed_at = datetime.now()
+        cases.append(case)
+    return cases
+
+
+class AppState(QObject):
+    """The one place screens read from and write to. ``changed`` means redraw."""
+
+    changed = Signal()
+
+    def __init__(self, parent: QObject | None = None, with_samples: bool = True) -> None:
+        super().__init__(parent)
+        self.cases: list[Case] = sample_cases() if with_samples else []
+        self.case: Case | None = None
+        self.site: int | None = None  # view picked on the map; None follows the next empty one
+        self.selected_shot: str | None = None
+
+    def waiting(self) -> list[Case]:
+        return [c for c in self.cases if c.status == WAITING]
+
+    def open_case(self, case: Case) -> None:
+        self.case = case
+        self.site = None
+        self.selected_shot = None
+        self.changed.emit()
+
+    def new_patient(self) -> Case:
+        case = Case(
+            when=datetime.now().strftime("%-I:%M %p")
+            if os.name != "nt"
+            else datetime.now().strftime("%I:%M %p").lstrip("0")
+        )
+        self.cases.append(case)
+        self.open_case(case)
+        return case
+
+    def current_site(self) -> int:
+        assert self.case is not None
+        return self.site if self.site is not None else self.case.next_site()
+
+    def add_shot(self, image: QImage) -> Shot:
+        """Keep a photo: saved at once as a lossless PNG in the case folder."""
+        case = self.case
+        if case is None:
+            raise RuntimeError("no case is open")
+        if image.isNull():
+            raise ValueError("there is no picture to save")
+        k = self.current_site()
+        shot = Shot(
+            id=uuid.uuid4().hex[:8], site=k, image=image.copy(), name=case.procedure.sites[k].name
+        )
+        case.folder.mkdir(parents=True, exist_ok=True)
+        path = case.folder / f"{len(case.shots) + 1:03d} {safe_name(shot.name)} {shot.id}.png"
+        if not image.save(str(path), "PNG"):
+            raise OSError(f"The picture could not be saved to {path}")
+        shot.path = path
+        case.shots.append(shot)
+        case.started = True
+        case.signed = False
+        self.site = None
+        self.changed.emit()
+        return shot
+
+    def remove_shot(self, shot_id: str) -> None:
+        """Take a picture out of the case. The saved file is kept on disk."""
+        assert self.case is not None
+        self.case.shots = [s for s in self.case.shots if s.id != shot_id]
+        if self.selected_shot == shot_id:
+            self.selected_shot = None
+        self.case.signed = False
+        self.changed.emit()
+
+    def shot(self, shot_id: str | None) -> Shot | None:
+        if self.case is None:
+            return None
+        return next((s for s in self.case.shots if s.id == shot_id), None)
+
+    def sign(self) -> None:
+        assert self.case is not None
+        self.case.signed = True
+        self.case.signed_at = datetime.now()
+        self.changed.emit()
+
+    def amend(self) -> None:
+        assert self.case is not None
+        self.case.signed = False
+        self.changed.emit()

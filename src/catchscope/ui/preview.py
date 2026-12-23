@@ -39,7 +39,8 @@ class PreviewWidget(QWidget):
         y = (self.height() - scaled.height()) // 2
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(
-            self.rect().adjusted(x, y, -(self.width() - scaled.width() - x),
-                                 -(self.height() - scaled.height() - y)),
+            self.rect().adjusted(
+                x, y, -(self.width() - scaled.width() - x), -(self.height() - scaled.height() - y)
+            ),
             self._frame,
         )

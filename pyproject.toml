@@ -42,3 +42,10 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Drawings and style sheets are long lines of data, not logic.
+"src/catchscope/art.py" = ["E501"]
+"src/catchscope/organs.py" = ["E501"]
+"src/catchscope/theme.py" = ["E501"]
+"src/catchscope/report.py" = ["E501"]
