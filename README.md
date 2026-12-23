@@ -11,15 +11,18 @@ What works today:
 - Six themes (Theatre is the default). The area around the live picture stays black in all of them.
 - The five steps of a case: Patient, Capture, Pick, Report, Hand over.
 - Photos, saved at once as lossless PNG files, and a view map that fills as you go.
+- Video recording (button or the R key) to Matroska files with MPEG-4 video. A recording cut
+  short by a crash still plays up to the last part written to disk. VLC plays these files.
+- Cases are saved on the computer as you work, with no Save button, and come back at the next start.
 - Arrows and circles on a copy of a picture, a report with tap-to-write findings, sign and amend, PDF.
 - Copy to a pen drive or folder with a small viewer, and printing on A4.
 
 What does not work yet:
 
-- Video recording.
 - Capture cards beyond what the computer lists as a camera (that path is untested on real hardware).
-- Saving the case list between runs, logins, CD or DVD burning, and the hospital system link.
-- The patients on the list are samples. The organ maps and the ready-made report
+- Logins, encryption of saved cases, CD or DVD burning, and the hospital system link.
+- Sound in videos, H.264 video, and playing a video back inside the app.
+- Six patients on the list are samples. The organ maps and the ready-made report
   sentences are drafts awaiting a consultant's check.
 
 ## Intended use

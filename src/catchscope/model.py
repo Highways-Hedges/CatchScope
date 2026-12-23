@@ -58,6 +58,20 @@ class Shot:
 
 
 @dataclass
+class Clip:
+    """One video recording."""
+
+    id: str
+    path: Path
+    seconds: float = 0.0
+
+    @property
+    def length(self) -> str:
+        whole = int(round(self.seconds))
+        return f"{whole // 60}:{whole % 60:02d}"
+
+
+@dataclass
 class Case:
     name: str = ""
     age_sex: str = ""
@@ -69,6 +83,8 @@ class Case:
     when: str = ""
     sample: bool = False
     shots: list[Shot] = field(default_factory=list)
+    clips: list[Clip] = field(default_factory=list)
+    kept_in: Path | None = None  # set when the case was loaded from disk
     finds: dict[str, list[str]] = field(default_factory=dict)
     texts: dict[str, str] = field(default_factory=dict)
     conclusion: str = ""
@@ -96,11 +112,12 @@ class Case:
     def status(self) -> str:
         if self.signed:
             return DONE
-        return REPORT_DUE if (self.started or self.shots) else WAITING
+        return REPORT_DUE if (self.started or self.shots or self.clips) else WAITING
 
     @property
     def folder(self) -> Path:
-        return data_dir() / "cases" / f"{self.day.isoformat()} {safe_name(self.number)} {self.id}"
+        # The name does not use the patient's details, so it never changes after the first save.
+        return self.kept_in or data_dir() / "cases" / f"{self.day.isoformat()} {self.id}"
 
     def done_sites(self) -> set[int]:
         return {s.site for s in self.shots}
@@ -191,17 +208,63 @@ class AppState(QObject):
 
     changed = Signal()
 
-    def __init__(self, parent: QObject | None = None, with_samples: bool = True) -> None:
+    def __init__(
+        self, parent: QObject | None = None, with_samples: bool = True, load: bool = True
+    ) -> None:
         super().__init__(parent)
         self.cases: list[Case] = sample_cases() if with_samples else []
+        self.unread: list[str] = []  # saved case folders that could not be read
+        self.save_problem = ""
+        self._saved: dict[str, str] = {}
+        if load:
+            from catchscope import store
+
+            saved, self.unread = store.load_cases()
+            for case in saved:
+                self._saved[case.id] = store.case_text(case)
+            self.cases += saved
+        self.changed.connect(self.save)
         self.case: Case | None = None
         self.site: int | None = None  # view picked on the map; None follows the next empty one
         self.selected_shot: str | None = None
 
+    def today(self) -> list[Case]:
+        """Today's list: the samples and the cases made today. Older ones are in the library."""
+        now = date.today()
+        return [c for c in self.cases if c.sample or c.day == now]
+
+    def save(self) -> bool:
+        """Write the open case to disk if anything in it changed. True if it wrote."""
+        from catchscope import store
+
+        case = self.case
+        if case is None or case.sample or not store.has_content(case):
+            return False
+        text = store.case_text(case)
+        if self._saved.get(case.id) == text:
+            return False
+        try:
+            store.save_case(case, text)
+        except OSError as err:  # a full or unplugged disk must not stop the procedure
+            self.save_problem = f"This case could not be saved: {err}"
+            return False
+        self.save_problem = ""
+        self._saved[case.id] = text
+        return True
+
+    def add_clip(self, path: Path, seconds: float) -> Clip:
+        assert self.case is not None
+        clip = Clip(id=uuid.uuid4().hex[:8], path=path, seconds=seconds)
+        self.case.clips.append(clip)
+        self.case.started = True
+        self.changed.emit()
+        return clip
+
     def waiting(self) -> list[Case]:
-        return [c for c in self.cases if c.status == WAITING]
+        return [c for c in self.today() if c.status == WAITING]
 
     def open_case(self, case: Case) -> None:
+        self.save()  # the case being left is written first
         self.case = case
         self.site = None
         self.selected_shot = None

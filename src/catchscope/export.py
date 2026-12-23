@@ -17,6 +17,7 @@ from catchscope.report import marked_image, write_pdf
 class Include:
     report: bool = True
     pictures: bool = True
+    videos: bool = True
     viewer: bool = True
 
 
@@ -32,8 +33,19 @@ def folder_name(case: Case) -> str:
     return safe_name(f"{case.name} {case.number} {case.day.isoformat()}")
 
 
-def viewer_html(case: Case, pictures: list[tuple[str, str]], has_report: bool) -> str:
+def viewer_html(
+    case: Case,
+    pictures: list[tuple[str, str]],
+    has_report: bool,
+    videos: list[tuple[str, str]] = (),
+) -> str:
     e = escape
+    films = "".join(
+        f'<p><a class="b" href="videos/{e(f)}">Video {i}, {e(length)}</a></p>'
+        for i, (f, length) in enumerate(videos, 1)
+    )
+    if films:
+        films += "<p>If a video does not open, use the free VLC player.</p>"
     figs = "".join(
         f'<figure><a href="pictures/{e(f)}"><img src="pictures/{e(f)}" alt=""></a>'
         f"<figcaption>{e(c)}</figcaption></figure>"
@@ -52,7 +64,7 @@ grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}}figure{{margin:0;back
 border-radius:16px;padding:10px}}img{{width:100%;border-radius:10px;display:block}}
 figcaption{{padding:8px 4px 2px}}</style><main>
 <h1>{e(case.name)}</h1><p>{e(case.age_sex)}, {e(case.number)}. {e(case.procedure.name)},
-{case.day:%d %b %Y}. {e(case.consultant)}</p>{draft}{report}<div class="g">{figs}</div>
+{case.day:%d %b %Y}. {e(case.consultant)}</p>{draft}{report}{films}<div class="g">{figs}</div>
 <p>Made with CatchScope. Keep this copy private: it holds a patient's medical pictures.</p>
 </main></html>"""
 
@@ -67,7 +79,8 @@ def plan_export(
     """
     if not dest.is_dir():
         raise NotADirectoryError(f"{dest} is not a folder")
-    if not (include.report or include.pictures):
+    clips = [c for c in case.clips if c.path.exists()] if include.videos else []
+    if not (include.report or include.pictures or clips):
         raise ValueError("Nothing is switched on to copy")
     target = dest / folder_name(case)
     n = 2
@@ -77,10 +90,14 @@ def plan_export(
     steps: list[tuple[str, Callable[[], None]]] = []
     listed: list[tuple[str, str]] = []
 
+    films: list[tuple[str, str]] = []
+
     def make_folder() -> None:
-        (target / "pictures").mkdir(parents=True) if include.pictures else target.mkdir(
-            parents=True
-        )
+        target.mkdir(parents=True)
+        if include.pictures:
+            (target / "pictures").mkdir()
+        if clips:
+            (target / "videos").mkdir()
 
     steps.append(("Making the folder", make_folder))
     if include.report:
@@ -106,11 +123,22 @@ def plan_export(
                         raise OSError(f"{name} could not be written")
 
             steps.append((shot.name, copy))
+    for i, clip in enumerate(clips, 1):
+        name = f"video {i:02d}{clip.path.suffix}"
+        films.append((name, clip.length))
+
+        def copy_film(clip=clip, name=name) -> None:
+            out = target / "videos" / name
+            shutil.copyfile(clip.path, out)
+            if _digest(out) != _digest(clip.path):
+                raise OSError(f"{name} did not copy correctly")
+
+        steps.append((f"Video {i}", copy_film))
     if include.viewer:
 
         def write_viewer() -> None:
             (target / "index.html").write_text(
-                viewer_html(case, listed, include.report), encoding="utf-8"
+                viewer_html(case, listed, include.report, films), encoding="utf-8"
             )
 
         steps.append(("Viewer", write_viewer))

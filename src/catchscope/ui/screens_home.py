@@ -122,8 +122,8 @@ class TodayScreen(Screen):
         ll.addWidget(scroll(self.rows_host), 1)
         ll.addWidget(
             label(
-                "Sample patients. In the real app this list comes from your hospital system "
-                "or is typed in.",
+                "The six patients here at the start are samples. Patients you add are saved on "
+                "this computer and stay on this list for the day. Older ones are in the Library.",
                 "mut",
                 wrap=True,
             )
@@ -168,10 +168,10 @@ class TodayScreen(Screen):
 
     def shown_cases(self) -> list[Case]:
         if self.filter == "Waiting":
-            return [c for c in self.state.cases if c.status == WAITING]
+            return [c for c in self.state.today() if c.status == WAITING]
         if self.filter == "Done":
-            return [c for c in self.state.cases if c.status != WAITING]
-        return list(self.state.cases)
+            return [c for c in self.state.today() if c.status != WAITING]
+        return self.state.today()
 
     def refresh(self) -> None:
         t = T()
@@ -366,7 +366,8 @@ class LibraryScreen(Screen):
         cl.addLayout(small)
         lay.addWidget(collage)
         name = label(case.name, size=18, weight=700)
-        meta = label(f"{case.procedure.name}, {case.day:%d %b}", "mut")
+        videos = f", {len(case.clips)} video{'s' * (len(case.clips) != 1)}" if case.clips else ""
+        meta = label(f"{case.procedure.name}, {case.day:%d %b}{videos}", "mut")
         num = label(case.number)
         for w in (name, meta, num):
             lay.addWidget(w)
@@ -427,7 +428,7 @@ class SettingsScreen(Screen):
         sl.addWidget(
             label(
                 "Capture cards and USB scopes that your computer lists as a camera appear here. "
-                "Blackmagic cards, network streams and video recording are not built yet.",
+                "Blackmagic cards and network streams are not built yet.",
                 "mut",
                 wrap=True,
             )

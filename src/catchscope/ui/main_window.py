@@ -164,10 +164,22 @@ class MainWindow(QMainWindow):
         self._toast_timer.timeout.connect(self.toast_label.hide)
         self._fade: QLabel | None = None
 
+        # Typed words are written to disk within two seconds, without anyone pressing Save.
+        self._autosave = QTimer(self)
+        self._autosave.setInterval(2000)
+        self._autosave.timeout.connect(self.save_now)
+        self._autosave.start()
+        self._told_problem = ""
+
         self.themes.changed.connect(self._theme_changed)
         self.state.changed.connect(self._state_changed)
         self.apply_theme()
         self.go("today", animate=False)
+        if self.state.unread:
+            self.toast(
+                f"{len(self.state.unread)} saved case folder(s) could not be read. "
+                "Nothing was deleted."
+            )
 
     # ------------------------------------------------------------ building
     def _nav_button(self, text: str, icon: str) -> QToolButton:
@@ -202,6 +214,7 @@ class MainWindow(QMainWindow):
         shot = self.root.grab() if (animate and W.ANIMATE and self.isVisible()) else None
         if self.screen_name:
             self.screens[self.screen_name].leave()
+        self.save_now()
         self.screen_name = name
         self.palette_box.hide()
         self.themes_button.setChecked(False)
@@ -359,8 +372,16 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._place_floaters()
 
+    def save_now(self) -> None:
+        self.state.save()
+        problem = self.state.save_problem
+        if problem and problem != self._told_problem:
+            self.toast(problem)
+        self._told_problem = problem
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
         if self.screen_name:
             self.screens[self.screen_name].leave()
+        self.save_now()
         self.source.stop()
         super().closeEvent(event)

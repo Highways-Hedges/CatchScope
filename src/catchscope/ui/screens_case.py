@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, Qt, QTimer
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from catchscope import art
 from catchscope.capture.demo_scope import DemoScopeCamera
+from catchscope.capture.recorder import EXTENSION, VideoRecorder
 from catchscope.export import Include, plan_export
 from catchscope.model import CONSULTANTS
 from catchscope.organs import PROCEDURES
@@ -174,7 +176,7 @@ class PatientScreen(Screen):
 
     def _pick_proc(self, key: str) -> None:
         case = self.state.case
-        if case.shots and key != case.proc:
+        if (case.shots or case.clips) and key != case.proc:
             self.ctx.toast("This case already has pictures, so the procedure cannot be changed.")
         else:
             case.set_procedure(key)
@@ -236,10 +238,14 @@ class CaptureScreen(Screen):
         col.addWidget(label("Foot pedal or space", "mut"))
         col.addStretch(1)
         bl.addLayout(col)
-        self.record = button("Record, not built yet", "b", min_height=56)
-        self.record.setEnabled(False)
-        self.record.setToolTip("Video recording is not built yet")
+        self.record = button("Record", "b", on_click=self.toggle_recording, min_height=56)
+        self.record.setToolTip("Start or stop a video recording (R)")
         bl.addWidget(self.record)
+        self.recorder = VideoRecorder(self)
+        self.recorder.failed.connect(self._recording_failed)
+        self._clock = QTimer(self)
+        self._clock.setInterval(500)
+        self._clock.timeout.connect(self._show_clock)
         self.freeze = button(
             "Freeze", "b", "pause", self._toggle_freeze, checkable=True, min_height=56
         )
@@ -281,17 +287,82 @@ class CaptureScreen(Screen):
         self.space.setContext(Qt.ShortcutContext.WindowShortcut)
         self.space.activated.connect(self.snap)
         self.space.setEnabled(False)
+        self.key_r = QShortcut(QKeySequence(Qt.Key.Key_R), self)
+        self.key_r.setContext(Qt.ShortcutContext.WindowShortcut)
+        self.key_r.activated.connect(self.toggle_recording)
+        self.key_r.setEnabled(False)
+
+    # -- recording
+    def toggle_recording(self) -> None:
+        if self.recorder.recording:
+            self.stop_recording()
+            return
+        case = self.state.case
+        frame = self.stage.frame
+        if case is None:
+            return
+        if frame is None:
+            self.ctx.toast("There is no picture to record. Check the video source.")
+            return
+        number = len(case.clips) + 1
+        path = case.folder / f"video {number:02d} {uuid.uuid4().hex[:6]}{EXTENSION}"
+        try:
+            self.recorder.start(path, frame.size(), self.ctx.source.info().fps or 25)
+        except (OSError, ValueError, RuntimeError) as err:
+            self.ctx.toast(f"Recording could not start: {err}")
+            return
+        self._clock.start()
+        self._show_clock()
+        self._record_look(True)
+
+    def stop_recording(self) -> None:
+        if not self.recorder.recording:
+            return
+        path = self.recorder.path
+        seconds = self.recorder.stop()
+        self._after_recording()
+        if path.exists() and path.stat().st_size > 0:
+            clip = self.state.add_clip(path, seconds)
+            self.ctx.toast(f"Video saved, {clip.length}")
+        else:
+            self.ctx.toast("The video could not be saved.")
+
+    def _recording_failed(self, reason: str) -> None:
+        path = self.recorder.path
+        self._after_recording()
+        if path is not None and path.exists() and path.stat().st_size > 0:
+            self.state.add_clip(path, 0.0)
+        self.ctx.toast(f"Recording stopped: {reason}")
+
+    def _after_recording(self) -> None:
+        self._clock.stop()
+        self.stage.recording_text = ""
+        self.stage.update()
+        self._record_look(False)
+
+    def _record_look(self, on: bool) -> None:
+        self.record.setText("Stop" if on else "Record")
+        self.record.setProperty("kind", "rec" if on else "b")
+        self.record.style().unpolish(self.record)
+        self.record.style().polish(self.record)
+
+    def _show_clock(self) -> None:
+        whole = int(self.recorder.elapsed())
+        self.stage.recording_text = f"REC {whole // 60}:{whole % 60:02d}"
+        self.stage.update()
 
     # -- coming and going
     def enter(self) -> None:
         src = self.ctx.source
         src.frame_ready.connect(self.stage.show_frame)
+        src.frame_ready.connect(self.recorder.add_frame)
         src.signal_lost.connect(self._lost)
         self.stage.frame = None
         self.stage.frozen = False
         self.stage.octagon = isinstance(src, DemoScopeCamera)
         self.freeze.setChecked(False)
         self.space.setEnabled(True)
+        self.key_r.setEnabled(True)
         self.ctx.themes.set_capturing(True)
         try:
             src.start()
@@ -299,9 +370,15 @@ class CaptureScreen(Screen):
             self._lost(str(err))
 
     def leave(self) -> None:
+        self.stop_recording()  # a recording never runs on after the camera screen closes
+        self.key_r.setEnabled(False)
         src = self.ctx.source
         src.stop()
-        for sig, slot in ((src.frame_ready, self.stage.show_frame), (src.signal_lost, self._lost)):
+        for sig, slot in (
+            (src.frame_ready, self.stage.show_frame),
+            (src.frame_ready, self.recorder.add_frame),
+            (src.signal_lost, self._lost),
+        ):
             try:
                 sig.disconnect(slot)
             except (RuntimeError, TypeError):
@@ -564,7 +641,11 @@ class ReviewScreen(Screen):
         self.empty.setVisible(not has)
         self.grid_scroll.setVisible(has)
         self.aside.setVisible(has)
-        self.chosen.setText(f"{len(case.starred())} chosen for the report")
+        videos = len(case.clips)
+        self.chosen.setText(
+            f"{len(case.starred())} chosen for the report"
+            + (f", {videos} video{'s' * (videos != 1)} kept" if videos else "")
+        )
         self._tool(self.tool)
         W.clear_layout(self.grid)
         self._names: dict[str, QLabel] = {}
@@ -845,9 +926,8 @@ class ShareScreen(Screen):
             col.addWidget(self.details[key])
             row.addLayout(col, 1)
             sw = W.Switch(name)
-            sw.setChecked(key != "videos")
-            sw.set_pos(0.0 if key == "videos" else 1.0)
-            sw.setEnabled(key != "videos")
+            sw.setChecked(True)
+            sw.set_pos(1.0)
             sw.toggled.connect(self._reset)
             self.switches[key] = sw
             row.addWidget(sw)
@@ -876,6 +956,7 @@ class ShareScreen(Screen):
         return Include(
             report=s["report"].isChecked(),
             pictures=s["pictures"].isChecked(),
+            videos=s["videos"].isChecked(),
             viewer=s["viewer"].isChecked(),
         )
 
@@ -957,7 +1038,9 @@ class ShareScreen(Screen):
             badge.setStyleSheet(f"background:{t.acc};border-radius:16px;")
         self.details["report"].setText("PDF, " + ("signed" if case.signed else "draft"))
         self.details["pictures"].setText(f"{len(case.shots)} in this case")
-        self.details["videos"].setText("Video recording is not built yet")
+        videos = len(case.clips)
+        self.details["videos"].setText(f"{videos} in this case" if videos else "None in this case")
+        self.switches["videos"].setEnabled(videos > 0)
         self.details["viewer"].setText("Opens on any computer, nothing to install")
         done = self.progress >= 100
         running = 0 <= self.progress < 100

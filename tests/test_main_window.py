@@ -181,15 +181,12 @@ def test_hand_over_copies_to_a_folder(window, tmp_path):
 
 def test_parts_that_are_not_built_say_so_and_cannot_be_started(window):
     open_sample(window)
-    window.go("capture")
-    assert not window.screens["capture"].record.isEnabled()
     window.go("share")
     share = window.screens["share"]
     for key in ("disc", "hms"):
         share.cards[key].click()
         assert not share.go.isEnabled()
         assert "not built yet" in share.sub.text()
-    assert not share.switches["videos"].isEnabled()
 
 
 def test_dimming_switches_to_theatre_during_capture(window):
