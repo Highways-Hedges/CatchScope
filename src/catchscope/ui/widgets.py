@@ -529,6 +529,11 @@ class Shutter(QAbstractButton):
 class Stage(QWidget):
     """The live picture. Always on black, whatever the theme."""
 
+    double_clicked = Signal()
+
+    def mouseDoubleClickEvent(self, _e) -> None:  # noqa: N802 (Qt name)
+        self.double_clicked.emit()
+
     def __init__(self) -> None:
         super().__init__()
         self.setMinimumHeight(300)

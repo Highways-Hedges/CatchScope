@@ -75,7 +75,7 @@ class MainWindow(QMainWindow):
         outer = hbox(self.root)
 
         # -- the rail
-        rail = QWidget()
+        rail = self.rail = QWidget()
         rail.setObjectName("rail")
         rail.setFixedWidth(96)
         rl = vbox(rail, (12, 18, 12, 16), 8)
@@ -105,7 +105,8 @@ class MainWindow(QMainWindow):
 
         # -- the main area
         main = QWidget()
-        ml = vbox(main, (22, 18, 22, 22), 16)
+        ml = self._main_layout = vbox(main, (22, 18, 22, 22), 16)
+        self.full_video = False
         self.header = panel()
         hl = hbox(self.header, (18, 10, 12, 10), 12)
         self.avatar = label("", "avatar")
@@ -254,6 +255,23 @@ class MainWindow(QMainWindow):
         if self.screen_name:
             self.screens[self.screen_name].refresh()
         self.refresh_header()
+
+    def set_full_video(self, on: bool) -> None:
+        """Give the whole screen to the live picture, or bring everything back."""
+        if on == self.full_video or (on and self.screen_name != "capture"):
+            return
+        self.full_video = on
+        self.rail.setVisible(not on)
+        self.header.setVisible(not on and self.screen_name in self.steps)
+        self._main_layout.setContentsMargins(*((0, 0, 0, 0) if on else (22, 18, 22, 22)))
+        self.palette_box.hide()
+        self.screens["capture"].show_full(on)
+        if on:
+            self._was_maximized = self.isMaximized()
+            self.showFullScreen()
+            self.toast("Esc leaves full size. Space takes a photo, R records.")
+        elif self.isFullScreen():
+            self.showMaximized() if self._was_maximized else self.showNormal()
 
     # -------------------------------------------------------------- themes
     def apply_theme(self) -> None:

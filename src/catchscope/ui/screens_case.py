@@ -12,15 +12,17 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QGridLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSlider,
     QTextBrowser,
     QWidget,
 )
 
-from catchscope import art
+from catchscope import art, picture
 from catchscope.capture.demo_scope import DemoScopeCamera
 from catchscope.capture.recorder import EXTENSION, VideoRecorder
 from catchscope.export import Include, plan_export
@@ -254,15 +256,30 @@ class CaptureScreen(Screen):
             "Freeze", "b", "pause", self._toggle_freeze, checkable=True, min_height=56
         )
         bl.addWidget(self.freeze)
+        self.picture_button = button(
+            "Picture", "b", "cog", self._toggle_tools, checkable=True, min_height=56
+        )
+        self.picture_button.setToolTip("Flip, grey, invert, zoom, text and profiles")
+        bl.addWidget(self.picture_button)
+        self.full_button = button("Full size", "b", on_click=self.toggle_full, min_height=56)
+        self.full_button.setToolTip("Give the whole screen to the live picture (F)")
+        bl.addWidget(self.full_button)
         self.tray_host = QWidget()
         self.tray_host.setFixedHeight(70)
+        self.tray_host.setMinimumWidth(80)
         self.tray = hbox(self.tray_host, 0, 9)
         bl.addWidget(self.tray_host, 1)
         bl.addWidget(button("Finish", "b", on_click=lambda: self.ctx.go("review"), min_height=56))
+        self.tools = self._build_tools()
+        self.tools.hide()
+        left.addWidget(self.tools)
+        self.bar = bar
         left.addWidget(bar)
         root.addLayout(left, 1)
+        self._left = left
+        self.stage.double_clicked.connect(self.toggle_full)
 
-        aside = panel()
+        aside = self.aside = panel()
         aside.setFixedWidth(330)
         al = vbox(aside, 20, 8)
         head = hbox()
@@ -295,6 +312,175 @@ class CaptureScreen(Screen):
         self.key_r.setContext(Qt.ShortcutContext.WindowShortcut)
         self.key_r.activated.connect(self.toggle_recording)
         self.key_r.setEnabled(False)
+        self.key_f = QShortcut(QKeySequence(Qt.Key.Key_F), self)
+        self.key_esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        for key, slot in ((self.key_f, self.toggle_full), (self.key_esc, self._leave_full)):
+            key.setContext(Qt.ShortcutContext.WindowShortcut)
+            key.activated.connect(slot)
+            key.setEnabled(False)
+
+    # -- the picture tools
+    def _build_tools(self) -> QWidget:
+        self.setup = picture.load_current()
+        box = panel()
+        inner = QWidget()
+        vbox(box, (16, 12, 16, 12)).addWidget(inner)
+        flow = W.FlowLayout(inner, 10)
+        self.chips: dict[str, QPushButton] = {}
+        for attr, text in (
+            ("flip_h", "Flip sideways"),
+            ("flip_v", "Flip upside down"),
+            ("grey", "Grey"),
+            ("invert", "Invert colours"),
+        ):
+            chip = button(text, "chip", checkable=True)
+            chip.clicked.connect(lambda on=False, a=attr: self._set(a, bool(on)))
+            self.chips[attr] = chip
+            flow.addWidget(chip)
+        zoom = QWidget()
+        zl = hbox(zoom, 0, 8)
+        zl.addWidget(label("Zoom"))
+        self.zoom = QSlider(Qt.Orientation.Horizontal)
+        self.zoom.setRange(10, int(picture.MAX_ZOOM * 10))
+        self.zoom.setFixedWidth(150)
+        self.zoom.setAccessibleName("Zoom")
+        self.zoom.valueChanged.connect(lambda v: self._set("zoom", v / 10))
+        self.zoom_value = label("1.0x", "strong")
+        self.zoom_value.setFixedWidth(40)
+        zl.addWidget(self.zoom)
+        zl.addWidget(self.zoom_value)
+        flow.addWidget(zoom)
+        self.overlay = QLineEdit()
+        self.overlay.setPlaceholderText("Text on the picture")
+        self.overlay.setAccessibleName("Text on the picture")
+        self.overlay.setMaxLength(picture.MAX_TEXT)
+        self.overlay.setFixedWidth(230)
+        self.overlay.textChanged.connect(lambda v: self._set("text", v))
+        flow.addWidget(self.overlay)
+        flow.addWidget(button("Reset", "chip", on_click=self.reset_picture))
+        self.profiles = QComboBox()
+        self.profiles.setAccessibleName("Profiles")
+        self.profiles.setFixedWidth(240)
+        self.profiles.activated.connect(self._profile_chosen)
+        flow.addWidget(self.profiles)
+        flow.addWidget(button("Save profile", "chip", on_click=self._ask_profile_name))
+        self.delete_profile = button("Delete profile", "chip", on_click=self._delete_profile)
+        flow.addWidget(self.delete_profile)
+        self._fill_profiles()
+        self._show_setup()
+        return box
+
+    def _toggle_tools(self) -> None:
+        self.tools.setVisible(self.picture_button.isChecked())
+
+    def _set(self, attr: str, value) -> None:
+        setattr(self.setup, attr, value)
+        self.setup.__post_init__()
+        picture.save_current(self.setup)
+        self._show_setup()
+
+    def reset_picture(self) -> None:
+        self.setup = picture.PictureSetup()
+        picture.save_current(self.setup)
+        self._show_setup()
+
+    def _show_setup(self) -> None:
+        """Make the controls and the note on the picture match the set-up."""
+        s = self.setup
+        for attr, chip in self.chips.items():
+            chip.setChecked(getattr(s, attr))
+        for box, value in ((self.zoom, round(s.zoom * 10)), (self.overlay, s.text)):
+            box.blockSignals(True)
+            box.setValue(value) if box is self.zoom else set_text(box, value)
+            box.blockSignals(False)
+        self.zoom_value.setText(f"{s.zoom:.1f}x")
+        self.picture_button.setText("Picture" if s.plain else "Picture •")
+        self._show_source_text()
+
+    def _show_source_text(self) -> None:
+        info = self.ctx.source.info()
+        lines = [info.name, info.detail()]
+        if not self.setup.plain:
+            lines.append(self.setup.summary() + ". Saved as shown.")
+        self.stage.source_text = "\n".join(lines)
+        self.stage.update()
+
+    # -- profiles
+    def _fill_profiles(self, select: str = "") -> None:
+        self._profile_list = picture.load_profiles()
+        self.profiles.blockSignals(True)
+        self.profiles.clear()
+        self.profiles.addItem("Profiles" if self._profile_list else "No profiles yet")
+        for p in self._profile_list:
+            self.profiles.addItem(p.name)
+        self.profiles.setCurrentIndex(max(0, self.profiles.findText(select)) if select else 0)
+        self.profiles.blockSignals(False)
+        self.delete_profile.setEnabled(self.profiles.currentIndex() > 0)
+
+    def _profile_chosen(self, index: int) -> None:
+        self.delete_profile.setEnabled(index > 0)
+        if index > 0:
+            self.use_profile(self._profile_list[index - 1].name)
+
+    def use_profile(self, name: str) -> None:
+        profile = next((p for p in picture.load_profiles() if p.name == name), None)
+        if profile is None:
+            return
+        self.setup = picture.PictureSetup.from_dict(profile.picture.to_dict())
+        picture.save_current(self.setup)
+        if profile.source and profile.source[0] != self.ctx.source_id:
+            self.ctx.use_source(profile.source[0])  # says so itself if the card is not connected
+        self._fill_profiles(name)
+        self._show_setup()
+
+    def _ask_profile_name(self) -> None:
+        current = self.profiles.currentText() if self.profiles.currentIndex() > 0 else ""
+        name, ok = QInputDialog.getText(
+            self,
+            "Save profile",
+            "Name for this set-up, for example the scope or the room:",
+            text=current,
+        )
+        if ok:
+            self.save_profile(name)
+
+    def save_profile(self, name: str) -> None:
+        source = self.ctx.wanted_source if self.ctx.source_id not in ("demo", "custom") else None
+        try:
+            profile = picture.save_profile(name, self.setup, source)
+        except ValueError as err:
+            self.ctx.toast(str(err))
+            return
+        self._fill_profiles(profile.name)
+        self.ctx.toast(f"Profile “{profile.name}” saved")
+
+    def _delete_profile(self) -> None:
+        if self.profiles.currentIndex() > 0:
+            name = self.profiles.currentText()
+            picture.delete_profile(name)
+            self._fill_profiles()
+            self.ctx.toast(f"Profile “{name}” deleted")
+
+    # -- full size
+    def toggle_full(self) -> None:
+        self.ctx.set_full_video(not self.ctx.full_video)
+
+    def _leave_full(self) -> None:
+        self.ctx.set_full_video(False)
+
+    def show_full(self, on: bool) -> None:
+        """Called by the window: hide everything on this screen but the picture."""
+        self.aside.setVisible(not on)
+        self.bar.setVisible(not on)
+        self.tools.setVisible(not on and self.picture_button.isChecked())
+        self.layout().setSpacing(0 if on else 18)
+
+    def _on_frame(self, image: QImage) -> None:
+        """Every frame passes here: changed as set up, then shown and recorded."""
+        shown = self.setup.apply(image)
+        self.stage.show_frame(shown)
+        self.recorder.add_frame(shown)
+        self._note_size(image)
 
     # -- recording
     def toggle_recording(self) -> None:
@@ -359,9 +545,7 @@ class CaptureScreen(Screen):
     # -- coming and going
     def enter(self) -> None:
         src = self.ctx.source
-        src.frame_ready.connect(self.stage.show_frame)
-        src.frame_ready.connect(self.recorder.add_frame)
-        src.frame_ready.connect(self._note_size)
+        src.frame_ready.connect(self._on_frame)
         src.signal_lost.connect(self._lost)
         self.stage.frame = None
         self.stage.frozen = False
@@ -369,6 +553,8 @@ class CaptureScreen(Screen):
         self.freeze.setChecked(False)
         self.space.setEnabled(True)
         self.key_r.setEnabled(True)
+        self.key_f.setEnabled(True)
+        self.key_esc.setEnabled(True)
         self.ctx.themes.set_capturing(True)
         try:
             src.start()
@@ -377,13 +563,13 @@ class CaptureScreen(Screen):
 
     def leave(self) -> None:
         self.stop_recording()  # a recording never runs on after the camera screen closes
-        self.key_r.setEnabled(False)
+        self.ctx.set_full_video(False)
+        for key in (self.key_r, self.key_f, self.key_esc):
+            key.setEnabled(False)
         src = self.ctx.source
         src.stop()
         for sig, slot in (
-            (src.frame_ready, self.stage.show_frame),
-            (src.frame_ready, self.recorder.add_frame),
-            (src.frame_ready, self._note_size),
+            (src.frame_ready, self._on_frame),
             (src.signal_lost, self._lost),
         ):
             try:
@@ -397,9 +583,8 @@ class CaptureScreen(Screen):
     def _note_size(self, image: QImage) -> None:
         """Show the true picture size once the card is sending, not a guess."""
         if (image.width(), image.height()) != self._shown_size:
-            info = self.ctx.source.info()
-            self.stage.source_text = f"{info.name}\n{info.detail()}"
             self._shown_size = (image.width(), image.height())
+            self._show_source_text()
 
     def _lost(self, reason: str) -> None:
         self.stage.frame = None
@@ -492,8 +677,8 @@ class CaptureScreen(Screen):
         done = case.done_sites()
         self.stage.patient = (case.name, case.number)
         info = self.ctx.source.info()
-        self.stage.source_text = f"{info.name}\n{info.detail()}"
         self._shown_size = (info.width, info.height)
+        self._show_source_text()
         self.stage.update()
         if isinstance(self.ctx.source, DemoScopeCamera):
             self.ctx.source.set_look(proc.sites[cur].look)
@@ -507,13 +692,30 @@ class CaptureScreen(Screen):
             "Next photo adds another of" if cur in done else "Next photo is saved as"
         )
         self.site_name.setText(proc.sites[cur].name)
+        self._fill_tray()
+
+    def _fill_tray(self) -> None:
+        """Show the newest photos, as many as there is room for."""
+        case = self.state.case
+        if case is None:
+            return
         W.clear_layout(self.tray)
-        fits = max(1, self.tray_host.width() // 89) if self.tray_host.width() > 100 else 4
+        fits = max(1, (self.tray_host.width() + 9) // 89) if self.tray_host.width() > 0 else 4
+        self._tray_fits = fits
         for shot in reversed(case.shots[-fits:]):
             thumb = W.OctLabel(shot.image, 80)
             thumb.setToolTip(shot.name)
             self.tray.addWidget(thumb)
         self.tray.addStretch(1)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._refit_tray)
+
+    def _refit_tray(self) -> None:
+        width = self.tray_host.width()
+        if width > 0 and max(1, (width + 9) // 89) != getattr(self, "_tray_fits", None):
+            self._fill_tray()
 
 
 class ReviewScreen(Screen):

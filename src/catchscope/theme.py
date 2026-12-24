@@ -322,5 +322,9 @@ QScrollBar::handle:vertical {{ background: {t.line}; border-radius: 4px; min-hei
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; height: 0; width: 0; }}
 QScrollBar:horizontal {{ height: 0; }}
 QTextBrowser#paper {{ background: #ffffff; color: #1b2430; border: 0; border-radius: 6px; }}
+QSlider::groove:horizontal {{ height: 6px; border-radius: 3px; background: {t.line}; }}
+QSlider::sub-page:horizontal {{ border-radius: 3px; background: {t.pri}; }}
+QSlider::handle:horizontal {{ width: 22px; height: 22px; margin: -8px 0; border-radius: 11px; background: {t.pri}; border: 2px solid {t.panel}; }}
+QSlider::handle:horizontal:focus {{ border: 2px solid {t.acc}; }}
 QToolTip {{ background: {t.ink}; color: {t.bg}; border: 0; padding: 6px 10px; }}
 """

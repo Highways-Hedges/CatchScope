@@ -13,6 +13,10 @@ What works today:
 - Photos, saved at once as lossless PNG files, and a view map that fills as you go.
 - Video recording (button or the R key) to Matroska files with MPEG-4 video. A recording cut
   short by a crash still plays up to the last part written to disk. VLC plays these files.
+- Picture tools on the capture screen: flip, grey, invert colours, zoom, a line of text, full-size
+  video, and saved profiles. Photos and videos are saved as shown.
+- Capture cards the system lists as a camera appear as soon as they are plugged in, are remembered,
+  and reconnect by themselves.
 - Cases are saved on the computer as you work, with no Save button, and come back at the next start.
 - Arrows and circles on a copy of a picture, a report with tap-to-write findings, sign and amend, PDF.
 - Copy to a pen drive or folder with a small viewer, and printing on A4.
