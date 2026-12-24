@@ -599,7 +599,11 @@ class Stage(QWidget):
             p.setPen(QColor("#b4bcbc"))
             font.setPixelSize(18)
             p.setFont(font)
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.message or "No video signal")
+            p.drawText(
+                self.rect().adjusted(60, 40, -60, -40),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                self.message or "No video signal",
+            )
         font.setPixelSize(15)
         font.setBold(True)
         p.setFont(font)

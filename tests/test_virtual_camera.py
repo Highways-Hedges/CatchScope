@@ -6,13 +6,13 @@ from catchscope.capture import SourceInfo, VirtualCamera
 
 def test_source_info_refuses_bad_sizes():
     with pytest.raises(ValueError):
-        SourceInfo("x", 0, 720, 30)
+        SourceInfo("x", -1, 720, 30)
     with pytest.raises(ValueError):
-        SourceInfo("x", 1280, 720, 0)
+        SourceInfo("x", 1280, 720, -1)
 
 
 def test_source_info_label():
-    assert SourceInfo("Card", 1920, 1080, 29.97).label() == "Card · 1920×1080 · 29.97 fps"
+    assert SourceInfo("Card", 1920, 1080, 29.97).label() == "Card · 1920 x 1080, 29.97 fps"
 
 
 def test_frame_has_the_asked_size(qapp):

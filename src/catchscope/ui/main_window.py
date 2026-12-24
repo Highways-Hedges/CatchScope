@@ -17,10 +17,11 @@ from PySide6.QtWidgets import (
 )
 
 from catchscope import APP_NAME, INTENDED_USE, __version__, art
+from catchscope.capture import system_camera
 from catchscope.capture.demo_scope import DemoScopeCamera
 from catchscope.capture.source import FrameSource
 from catchscope.model import AppState
-from catchscope.theme import THEMES, ThemeManager, style_sheet
+from catchscope.theme import THEMES, ThemeManager, settings, style_sheet
 from catchscope.ui import widgets as W
 from catchscope.ui.screens_case import (
     CaptureScreen,
@@ -63,7 +64,9 @@ class MainWindow(QMainWindow):
         W.bind_themes(self.themes)
         self.state = state or AppState(self)
         self.source: FrameSource = source or DemoScopeCamera(parent=self)
-        self.source_id = "demo"
+        self.source_id = "demo" if source is None else "custom"
+        # The card the user chose, as (id, name), kept even while it is unplugged.
+        self.wanted_source: tuple[str, str] | None = None
         self.screen_name = ""
 
         self.root = QWidget()
@@ -175,6 +178,8 @@ class MainWindow(QMainWindow):
         self.state.changed.connect(self._state_changed)
         self.apply_theme()
         self.go("today", animate=False)
+        if source is None:
+            self._restore_source()
         if self.state.unread:
             self.toast(
                 f"{len(self.state.unread)} saved case folder(s) could not be read. "
@@ -306,10 +311,69 @@ class MainWindow(QMainWindow):
         self._sync_chrome()
 
     # --------------------------------------------------------------- video
+    def _restore_source(self) -> None:
+        """Go back to the card chosen last time, and keep watching for cards."""
+        store = settings()
+        saved = str(store.value("source/id", "demo"))
+        if saved != "demo":
+            self.wanted_source = (saved, str(store.value("source/name", "Capture card")))
+            if not self._open_wanted(quiet=True):
+                self.toast(
+                    f"{self.wanted_source[1]} is not connected, so the demo picture is shown. "
+                    "It is used again as soon as it is plugged in."
+                )
+        w = system_camera.watcher()
+        if w is not None:
+            w.videoInputsChanged.connect(self.cameras_changed)
+
+    def _find_wanted(self) -> str | None:
+        """The id the wanted card has now. Ids change with the USB port, so the name counts too."""
+        if self.wanted_source is None:
+            return None
+        listed = system_camera.list_cameras()
+        wanted_id, wanted_name = self.wanted_source
+        if any(cid == wanted_id for cid, _ in listed):
+            return wanted_id
+        return next((cid for cid, name in listed if name == wanted_name), None)
+
+    def _open_wanted(self, quiet: bool = False) -> bool:
+        found = self._find_wanted()
+        if found is None:
+            return False
+        return self._switch(found, quiet)
+
+    def cameras_changed(self) -> None:
+        """A card was plugged in, unplugged, or freed. Runs by itself and from "Look again"."""
+        if self.wanted_source is not None:
+            found = self._find_wanted()
+            if found is not None and self.source_id == "demo":
+                if self._switch(found, quiet=True):
+                    self.toast(f"{self.wanted_source[1]} is connected and in use.")
+            elif found is None and self.source_id != "demo":
+                self.toast(f"{self.wanted_source[1]} was unplugged.")
+        if self.screen_name == "settings":
+            self.screens["settings"].refresh()
+
     def use_source(self, source_id: str) -> None:
-        """Switch between the demo picture and a real camera or capture card."""
+        """The user picks the demo picture or a real camera or capture card."""
         if source_id == self.source_id:
             return
+        if source_id == "demo":
+            self.wanted_source = None
+            settings().setValue("source/id", "demo")
+            self._switch("demo")
+            return
+        name = dict(system_camera.list_cameras()).get(source_id)
+        if name is None:
+            self.toast("That capture card is not connected.")
+            return
+        if self._switch(source_id):
+            self.wanted_source = (source_id, name)
+            store = settings()
+            store.setValue("source/id", source_id)
+            store.setValue("source/name", name)
+
+    def _switch(self, source_id: str, quiet: bool = False) -> bool:
         capturing = self.screen_name == "capture"
         if capturing:
             self.screens["capture"].leave()
@@ -317,19 +381,32 @@ class MainWindow(QMainWindow):
             if source_id == "demo":
                 new: FrameSource = DemoScopeCamera(parent=self)
             else:
-                from catchscope.capture.system_camera import SystemCamera
-
-                new = SystemCamera(source_id, parent=self)
+                new = system_camera.open_camera(source_id, self)
         except Exception as err:
-            self.toast(f"That video source could not be opened: {err}")
+            if not quiet:
+                self.toast(f"That video source could not be opened: {err}")
             if capturing:
                 self.screens["capture"].enter()
-            return
+            return False
+        self.source.stop()
         self.source.deleteLater()
         self.source, self.source_id = new, source_id
-        self.toast(f"Video source: {new.info().name}")
+        if not quiet:
+            self.toast(f"Video source: {new.info().name}")
         if capturing:
             self.screens["capture"].enter()
+        elif self.screen_name:
+            self.screens[self.screen_name].refresh()
+        return True
+
+    def reopen_source(self) -> bool:
+        """Open the current card afresh, after it dropped out or was busy. True if it opened."""
+        if self.source_id in ("demo", "custom"):
+            return False
+        found = self._find_wanted() if self.wanted_source else self.source_id
+        if found is None:
+            return False
+        return self._switch(found, quiet=True)
 
     def set_source(self, source: FrameSource) -> None:
         capturing = self.screen_name == "capture"

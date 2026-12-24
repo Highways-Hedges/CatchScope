@@ -221,6 +221,7 @@ class CaptureScreen(Screen):
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
         self.busy = False
+        self._shown_size = (0, 0)
         self._fly: QLabel | None = None
         root = hbox(self, 0, 18)
         left = vbox(spacing=14)
@@ -246,6 +247,9 @@ class CaptureScreen(Screen):
         self._clock = QTimer(self)
         self._clock.setInterval(500)
         self._clock.timeout.connect(self._show_clock)
+        self._retry = QTimer(self)
+        self._retry.setInterval(3000)
+        self._retry.timeout.connect(self._try_again)
         self.freeze = button(
             "Freeze", "b", "pause", self._toggle_freeze, checkable=True, min_height=56
         )
@@ -357,6 +361,7 @@ class CaptureScreen(Screen):
         src = self.ctx.source
         src.frame_ready.connect(self.stage.show_frame)
         src.frame_ready.connect(self.recorder.add_frame)
+        src.frame_ready.connect(self._note_size)
         src.signal_lost.connect(self._lost)
         self.stage.frame = None
         self.stage.frozen = False
@@ -378,6 +383,7 @@ class CaptureScreen(Screen):
         for sig, slot in (
             (src.frame_ready, self.stage.show_frame),
             (src.frame_ready, self.recorder.add_frame),
+            (src.frame_ready, self._note_size),
             (src.signal_lost, self._lost),
         ):
             try:
@@ -385,12 +391,31 @@ class CaptureScreen(Screen):
             except (RuntimeError, TypeError):
                 pass
         self.space.setEnabled(False)
+        self._retry.stop()
         self.ctx.themes.set_capturing(False)
+
+    def _note_size(self, image: QImage) -> None:
+        """Show the true picture size once the card is sending, not a guess."""
+        if (image.width(), image.height()) != self._shown_size:
+            info = self.ctx.source.info()
+            self.stage.source_text = f"{info.name}\n{info.detail()}"
+            self._shown_size = (image.width(), image.height())
 
     def _lost(self, reason: str) -> None:
         self.stage.frame = None
-        self.stage.message = f"Video signal lost: {reason}"
+        self.stage.message = f"No picture. {reason}."
+        if self.ctx.source_id not in ("demo", "custom"):
+            self.stage.message += "\nCatchScope tries again by itself every few seconds."
+            self._retry.start()
         self.stage.update()
+
+    def _try_again(self) -> None:
+        """Runs every few seconds while there is no picture from a real card."""
+        if self.stage.frame is not None:
+            self._retry.stop()
+            return
+        # If the card opens, the window leaves and enters this screen with the new source.
+        self.ctx.reopen_source()
 
     def _toggle_freeze(self) -> None:
         self.stage.frozen = self.freeze.isChecked()
@@ -467,7 +492,8 @@ class CaptureScreen(Screen):
         done = case.done_sites()
         self.stage.patient = (case.name, case.number)
         info = self.ctx.source.info()
-        self.stage.source_text = f"{info.name}\n{info.width} x {info.height}, {info.fps:g} fps"
+        self.stage.source_text = f"{info.name}\n{info.detail()}"
+        self._shown_size = (info.width, info.height)
         self.stage.update()
         if isinstance(self.ctx.source, DemoScopeCamera):
             self.ctx.source.set_look(proc.sites[cur].look)

@@ -15,7 +15,7 @@ from PySide6.QtGui import QImage
 
 @dataclass(frozen=True)
 class SourceInfo:
-    """What a source is delivering right now."""
+    """What a source is delivering right now. Zero means not known yet."""
 
     name: str
     width: int
@@ -23,13 +23,21 @@ class SourceInfo:
     fps: float
 
     def __post_init__(self) -> None:
-        if self.width <= 0 or self.height <= 0:
-            raise ValueError("width and height must be positive")
-        if self.fps <= 0:
-            raise ValueError("fps must be positive")
+        # Zero means "not known yet": a real card only says once it is sending.
+        if self.width < 0 or self.height < 0:
+            raise ValueError("width and height cannot be negative")
+        if self.fps < 0:
+            raise ValueError("fps cannot be negative")
 
     def label(self) -> str:
-        return f"{self.name} · {self.width}×{self.height} · {self.fps:g} fps"
+        return f"{self.name} · {self.detail()}"
+
+    def detail(self) -> str:
+        """Picture size and speed, or a plain note while they are not known yet."""
+        if self.width <= 0 or self.height <= 0:
+            return "no picture yet"
+        speed = f", {self.fps:g} fps" if self.fps > 0 else ""
+        return f"{self.width} x {self.height}{speed}"
 
 
 class FrameSource(QObject):

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from catchscope.capture.system_camera import list_cameras
+from catchscope.capture import system_camera
 from catchscope.model import DONE, REPORT_DUE, WAITING, Case, data_dir
 from catchscope.theme import THEMES
 from catchscope.ui import widgets as W
@@ -421,13 +421,21 @@ class SettingsScreen(Screen):
 
         src = panel()
         sl = vbox(src, (24, 22, 24, 22), 10)
-        sl.addWidget(label("Video source", "h2"))
+        head = hbox(spacing=10)
+        head.addWidget(label("Video source", "h2"))
+        head.addStretch(1)
+        self.look_again = button("Look again", "b", "find", self._look_again)
+        self.look_again.setToolTip("Check again for capture cards and cameras")
+        head.addWidget(self.look_again)
+        sl.addLayout(head)
         self.sources_host = QWidget()
         self.sources = W.FlowLayout(self.sources_host, 14)
         sl.addWidget(self.sources_host)
         sl.addWidget(
             label(
-                "Capture cards and USB scopes that your computer lists as a camera appear here. "
+                "Capture cards and USB scopes that your computer lists as a camera appear here "
+                "as soon as they are plugged in, and your choice is remembered. Only one program "
+                "can use a card at a time, so close other capture software first. "
                 "Blackmagic cards and network streams are not built yet.",
                 "mut",
                 wrap=True,
@@ -449,7 +457,12 @@ class SettingsScreen(Screen):
         W.clear_layout(self.sources)
         current = self.ctx.source_id
         options = [("demo", "Demo picture", "A drawn picture, for trying the app")]
-        options += [(cid, name, "Camera or capture card") for cid, name in list_cameras()]
+        options += [
+            (cid, name, "Camera or capture card") for cid, name in system_camera.list_cameras()
+        ]
+        wanted = self.ctx.wanted_source
+        if wanted and wanted[0] not in [o[0] for o in options]:
+            options.append((wanted[0], wanted[1], "Not connected. Used again when it comes back"))
         for cid, name, detail in options:
             b = QPushButton()
             b.setProperty("kind", "card")
@@ -473,6 +486,15 @@ class SettingsScreen(Screen):
             W.passthrough(badge, col)
             b.clicked.connect(lambda _=False, c=cid: self._pick(c))
             self.sources.addWidget(b)
+
+    def _look_again(self) -> None:
+        self.ctx.cameras_changed()
+        found = len(system_camera.list_cameras())
+        self.ctx.toast(
+            "No capture card or camera found."
+            if not found
+            else f"{found} capture card{'s' * (found != 1)} or camera{'s' * (found != 1)} found."
+        )
 
     def _pick(self, cid: str) -> None:
         self.ctx.use_source(cid)
