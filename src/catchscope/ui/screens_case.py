@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import tempfile
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, Qt, QTimer
-from PySide6.QtGui import QImage, QKeySequence, QShortcut
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -26,9 +27,9 @@ from catchscope import art, picture
 from catchscope.capture.demo_scope import DemoScopeCamera
 from catchscope.capture.recorder import EXTENSION, VideoRecorder
 from catchscope.export import Include, plan_export
-from catchscope.model import CONSULTANTS
+from catchscope.model import CONSULTANTS, PICTURE_TYPES, VIDEO_TYPES
 from catchscope.organs import PROCEDURES
-from catchscope.report import build_document, write_pdf
+from catchscope.report import build_document, write_for_word, write_pdf
 from catchscope.ui import widgets as W
 from catchscope.ui.screens_home import Screen, scroll
 from catchscope.ui.widgets import T, button, hbox, label, panel, vbox
@@ -730,8 +731,10 @@ class ReviewScreen(Screen):
         col.addWidget(label("Pick the best pictures", "h1", size=26, weight=700))
         col.addWidget(label("Tap the star to put one in the report.", "mut"))
         head.addLayout(col, 1)
+        head.addWidget(button("Import files", "b", "usb", self._ask_import))
         head.addWidget(button("Star one of each view", "b", on_click=self._star_each))
         ll.addLayout(head)
+        self.player = None
         self.empty = QWidget()
         el = vbox(self.empty, 0, 14)
         el.addStretch(1)
@@ -749,6 +752,9 @@ class ReviewScreen(Screen):
         self.grid = W.FlowLayout(self.grid_host, 14)
         self.grid_scroll = scroll(self.grid_host)
         ll.addWidget(self.grid_scroll, 1)
+        self.videos_host = QWidget()
+        self.videos = W.FlowLayout(self.videos_host, 8)
+        ll.addWidget(self.videos_host)
         foot = hbox(spacing=12)
         self.chosen = label("", "strong")
         foot.addWidget(self.chosen, 1)
@@ -844,6 +850,35 @@ class ReviewScreen(Screen):
             self.state.remove_shot(shot.id)
             self.ctx.toast("Picture removed from the case. The saved file is kept.")
 
+    def _ask_import(self) -> None:
+        kinds = " ".join(f"*{k}" for k in PICTURE_TYPES + VIDEO_TYPES)
+        chosen, _ = QFileDialog.getOpenFileNames(
+            self, "Choose pictures and videos to bring into this case", "", f"Media ({kinds})"
+        )
+        if chosen:
+            self.import_files([Path(c) for c in chosen])
+
+    def import_files(self, paths: list[Path]) -> None:
+        pictures, videos, left_out = self.state.import_files(paths)
+        said = f"Brought in {pictures} picture{'s' * (pictures != 1)}"
+        said += f" and {videos} video{'s' * (videos != 1)}."
+        if left_out:
+            said += f" Left out {len(left_out)} that could not be read: {', '.join(left_out[:3])}."
+        self.ctx.toast(said)
+
+    def play(self, clip, number: int) -> None:
+        from catchscope.ui.player import Player
+
+        if not clip.path.exists():
+            self.ctx.toast("That video file is no longer on this computer.")
+            return
+        try:
+            self.player = Player(self.ctx, clip, f"Video {number}", self)
+        except ImportError as err:
+            self.ctx.toast(f"Videos cannot be played on this computer: {err}")
+            return
+        self.player.open()
+
     def _star_each(self) -> None:
         if self.state.case:
             self.state.case.star_one_of_each()
@@ -867,6 +902,13 @@ class ReviewScreen(Screen):
         if case is None:
             return
         has = bool(case.shots)
+        W.clear_layout(self.videos)
+        for number, clip in enumerate(case.clips, 1):
+            chip = button(clip.title(number), "chip", "next")
+            chip.clicked.connect(lambda _=False, c=clip, n=number: self.play(c, n))
+            chip.setToolTip("Play this video")
+            self.videos.addWidget(chip)
+        self.videos_host.setVisible(bool(case.clips))
         self.empty.setVisible(not has)
         self.grid_scroll.setVisible(has)
         self.aside.setVisible(has)
@@ -937,6 +979,9 @@ class ReportScreen(Screen):
         col.addWidget(label("What did you see?", "h1", size=26, weight=700))
         col.addWidget(label("Tap to write. Change any words after.", "mut"))
         head.addLayout(col, 1)
+        word = button("Edit in Word", "b", on_click=self._open_in_word)
+        word.setToolTip("Save a copy of the report that Word or LibreOffice can edit")
+        head.addWidget(word)
         head.addWidget(button("All normal", "b", on_click=self._all_normal))
         ll.addLayout(head)
         ll.addWidget(
@@ -1029,6 +1074,25 @@ class ReportScreen(Screen):
             case.signed = False
             self._buttons()
         self._later.start()
+
+    def word_copy(self) -> Path:
+        """Write the editable copy and say where it is."""
+        case = self.state.case
+        folder = case.folder if not case.sample else Path(tempfile.mkdtemp(prefix="catchscope-"))
+        return write_for_word(case, folder / "report for Word.odt")
+
+    def _open_in_word(self) -> None:
+        try:
+            path = self.word_copy()
+        except OSError as err:
+            self.ctx.toast(str(err))
+            return
+        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        self.ctx.toast(
+            "Opened a copy for editing. Changes made there stay in that file, not in CatchScope."
+            if opened
+            else f"The copy is saved at {path}, but no program opened it."
+        )
 
     def _all_normal(self) -> None:
         self.state.case.all_normal()

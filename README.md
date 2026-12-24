@@ -17,6 +17,9 @@ What works today:
   video, and saved profiles. Photos and videos are saved as shown.
 - Capture cards the system lists as a camera appear as soon as they are plugged in, are remembered,
   and reconnect by themselves.
+- Videos play inside the app at quarter, half, normal or double speed, and any frame can be kept
+  as a photo. Pictures and videos can be imported from a flash drive. The report can be opened
+  in Word or LibreOffice as an editable copy.
 - Cases are saved on the computer as you work, with no Save button, and come back at the next start.
 - Arrows and circles on a copy of a picture, a report with tap-to-write findings, sign and amend, PDF.
 - Copy to a pen drive or folder with a small viewer, and printing on A4.
@@ -25,7 +28,7 @@ What does not work yet:
 
 - Capture cards beyond what the computer lists as a camera (that path is untested on real hardware).
 - Logins, encryption of saved cases, CD or DVD burning, and the hospital system link.
-- Sound in videos, H.264 video, and playing a video back inside the app.
+- Sound in videos and H.264 video.
 - Six patients on the list are samples. The organ maps and the ready-made report
   sentences are drafts awaiting a consultant's check.
 

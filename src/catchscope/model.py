@@ -17,6 +17,8 @@ from catchscope.organs import PROCEDURES, Procedure, sentence_for, toggle_findin
 
 WAITING, REPORT_DUE, DONE = "Waiting", "Report due", "Done"
 MARK_KINDS = ("arrow", "circle")
+PICTURE_TYPES = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
+VIDEO_TYPES = (".mkv", ".mp4", ".mov", ".avi", ".m4v", ".webm", ".mpg", ".mpeg", ".wmv")
 
 
 def data_dir() -> Path:
@@ -70,6 +72,10 @@ class Clip:
         whole = int(round(self.seconds))
         return f"{whole // 60}:{whole % 60:02d}"
 
+    def title(self, number: int) -> str:
+        """The length is left out until it is known (an imported video, not yet played)."""
+        return f"Video {number}, {self.length}" if self.seconds > 0 else f"Video {number}"
+
 
 @dataclass
 class Case:
@@ -120,7 +126,8 @@ class Case:
         return self.kept_in or data_dir() / "cases" / f"{self.day.isoformat()} {self.id}"
 
     def done_sites(self) -> set[int]:
-        return {s.site for s in self.shots}
+        # Pictures that were imported or kept from a video belong to no view (site -1).
+        return {s.site for s in self.shots if s.site >= 0}
 
     def next_site(self) -> int:
         done = self.done_sites()
@@ -284,16 +291,24 @@ class AppState(QObject):
         assert self.case is not None
         return self.site if self.site is not None else self.case.next_site()
 
-    def add_shot(self, image: QImage) -> Shot:
-        """Keep a photo: saved at once as a lossless PNG in the case folder."""
+    def add_shot(self, image: QImage, site: int | None = None, name: str = "") -> Shot:
+        """Keep a photo: saved at once as a lossless PNG in the case folder.
+
+        Without ``site`` it goes to the view the map is on. ``site=-1`` keeps a
+        picture that belongs to no view, such as a frame from a video.
+        """
         case = self.case
         if case is None:
             raise RuntimeError("no case is open")
         if image.isNull():
             raise ValueError("there is no picture to save")
-        k = self.current_site()
+        from_camera = site is None
+        k = self.current_site() if from_camera else site
         shot = Shot(
-            id=uuid.uuid4().hex[:8], site=k, image=image.copy(), name=case.procedure.sites[k].name
+            id=uuid.uuid4().hex[:8],
+            site=k,
+            image=image.copy(),
+            name=name or (case.procedure.sites[k].name if k >= 0 else "Picture"),
         )
         case.folder.mkdir(parents=True, exist_ok=True)
         path = case.folder / f"{len(case.shots) + 1:03d} {safe_name(shot.name)} {shot.id}.png"
@@ -306,6 +321,41 @@ class AppState(QObject):
         self.site = None
         self.changed.emit()
         return shot
+
+    def import_files(self, paths: list[Path]) -> tuple[int, int, list[str]]:
+        """Copy pictures and videos into the open case, for example from a flash drive.
+
+        Returns how many pictures and videos came in, and the names of files
+        that were left out. The files on the drive are not changed.
+        """
+        import shutil
+
+        case = self.case
+        if case is None:
+            raise RuntimeError("no case is open")
+        pictures = videos = 0
+        left_out: list[str] = []
+        for path in paths:
+            kind = path.suffix.lower()
+            try:
+                if kind in PICTURE_TYPES:
+                    image = QImage(str(path))
+                    if image.isNull():
+                        raise ValueError("not a readable picture")
+                    self.add_shot(image, site=-1, name=path.stem[:60])
+                    pictures += 1
+                elif kind in VIDEO_TYPES:
+                    case.folder.mkdir(parents=True, exist_ok=True)
+                    number = len(case.clips) + 1
+                    out = case.folder / f"video {number:02d} {uuid.uuid4().hex[:6]}{kind}"
+                    shutil.copyfile(path, out)
+                    self.add_clip(out, 0.0)
+                    videos += 1
+                else:
+                    left_out.append(path.name)
+            except (OSError, ValueError):
+                left_out.append(path.name)
+        return pictures, videos, left_out
 
     def remove_shot(self, shot_id: str) -> None:
         """Take a picture out of the case. The saved file is kept on disk."""

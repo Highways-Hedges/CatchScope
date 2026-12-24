@@ -107,7 +107,7 @@ def case_from_dict(d: dict, folder: Path) -> Case:
         case.shots.append(
             Shot(
                 id=str(s["id"]),
-                site=min(max(int(s.get("site", 0)), 0), sites - 1),
+                site=min(max(int(s.get("site", 0)), -1), sites - 1),
                 image=image,
                 name=s.get("name", ""),
                 path=path,

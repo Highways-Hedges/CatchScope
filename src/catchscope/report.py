@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QPdfWriter,
     QPen,
     QTextDocument,
+    QTextDocumentWriter,
 )
 
 from catchscope.art import crop_to_aspect, oct_path
@@ -90,7 +91,7 @@ def report_html(
         if i % 4 == 0:
             cells += "<tr>" if i == 0 else "</tr><tr>"
         cells += (
-            f'<td width="25%" align="center" style="padding:4px"><img src="shot:{shot.id}" width="118">'
+            f'<td width="25%" align="center" style="padding:4px"><img src="shot:{shot.id}" width="118" height="98">'
             f'<br><span style="font-size:9pt">{e(shot.caption)}</span></td>'
         )
     pictures = f'<table width="100%" cellspacing="0">{cells}</tr></table>' if chosen else ""
@@ -134,6 +135,15 @@ def build_document(case: Case) -> QTextDocument:
     doc.setDefaultStyleSheet("p{margin:0}")
     doc.setHtml(report_html(case))
     return doc
+
+
+def write_for_word(case: Case, path: Path) -> Path:
+    """Save the report as an OpenDocument file, which Word and LibreOffice open and edit."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    writer = QTextDocumentWriter(str(path), b"ODF")
+    if not writer.write(build_document(case)):
+        raise OSError(f"The report could not be written to {path}")
+    return path
 
 
 def write_pdf(case: Case, path: Path) -> Path:
