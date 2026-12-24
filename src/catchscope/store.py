@@ -53,6 +53,7 @@ def case_to_dict(case: Case) -> dict:
             if s.path is not None
         ],
         "clips": [{"id": c.id, "file": c.path.name, "seconds": c.seconds} for c in case.clips],
+        "voice": [{"id": c.id, "file": c.path.name, "seconds": c.seconds} for c in case.voice],
     }
 
 
@@ -61,7 +62,7 @@ def case_text(case: Case) -> str:
 
 
 def has_content(case: Case) -> bool:
-    return bool(case.name.strip() or case.number.strip() or case.shots or case.clips)
+    return bool(case.name.strip() or case.number.strip() or case.shots or case.clips or case.voice)
 
 
 def save_case(case: Case, text: str | None = None) -> None:
@@ -120,6 +121,10 @@ def case_from_dict(d: dict, folder: Path) -> Case:
         path = folder / Path(c["file"]).name
         if path.exists():
             case.clips.append(Clip(id=str(c["id"]), path=path, seconds=float(c.get("seconds", 0))))
+    for c in d.get("voice", []):
+        path = folder / Path(c["file"]).name
+        if path.exists():
+            case.voice.append(Clip(id=str(c["id"]), path=path, seconds=float(c.get("seconds", 0))))
     return case
 
 

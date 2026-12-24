@@ -24,12 +24,15 @@ from PySide6.QtWidgets import (
 )
 
 from catchscope import art, picture
+from catchscope.capture import voice
 from catchscope.capture.demo_scope import DemoScopeCamera
 from catchscope.capture.recorder import EXTENSION, VideoRecorder
+from catchscope.capture.voice import VoiceRecorder
 from catchscope.export import Include, plan_export
 from catchscope.model import CONSULTANTS, PICTURE_TYPES, VIDEO_TYPES
 from catchscope.organs import PROCEDURES
 from catchscope.report import build_document, write_for_word, write_pdf
+from catchscope.stream import SecondScreen
 from catchscope.ui import widgets as W
 from catchscope.ui.screens_home import Screen, scroll
 from catchscope.ui.widgets import T, button, hbox, label, panel, vbox
@@ -367,9 +370,47 @@ class CaptureScreen(Screen):
         flow.addWidget(button("Save profile", "chip", on_click=self._ask_profile_name))
         self.delete_profile = button("Delete profile", "chip", on_click=self._delete_profile)
         flow.addWidget(self.delete_profile)
+        self.second = SecondScreen(self)
+        self.second.viewers_changed.connect(lambda _n: self._show_second())
+        self.second_button = button("Second screen", "chip", checkable=True)
+        self.second_button.setToolTip(
+            "Show the live picture on another PC or TV on this network, for this case only"
+        )
+        self.second_button.clicked.connect(lambda on=False: self.set_second_screen(bool(on)))
+        flow.addWidget(self.second_button)
+        self.second_note = label("", "mut")
+        self.second_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        flow.addWidget(self.second_note)
         self._fill_profiles()
         self._show_setup()
+        self._show_second()
         return box
+
+    # -- second screen
+    def set_second_screen(self, on: bool) -> None:
+        if on:
+            try:
+                address = self.second.start()
+            except OSError as err:
+                self.ctx.toast(f"The second screen could not be started: {err}")
+            else:
+                self.ctx.toast(f"Second screen is on. Open {address} on the other screen.")
+        else:
+            self.second.stop()
+        self._show_second()
+        self._show_source_text()
+
+    def _show_second(self) -> None:
+        on = self.second.running
+        self.second_button.setChecked(on)
+        n = self.second.viewers
+        self.second_note.setText(
+            f"Open {self.second.address()} in a browser on this network. "
+            f"{n} screen{'s' * (n != 1)} watching. View only, not for the internet."
+            if on
+            else ""
+        )
+        self.second_note.setVisible(on)
 
     def _toggle_tools(self) -> None:
         self.tools.setVisible(self.picture_button.isChecked())
@@ -403,6 +444,8 @@ class CaptureScreen(Screen):
         lines = [info.name, info.detail()]
         if not self.setup.plain:
             lines.append(self.setup.summary() + ". Saved as shown.")
+        if self.second.running:
+            lines.append("Second screen is on: " + self.second.address())
         self.stage.source_text = "\n".join(lines)
         self.stage.update()
 
@@ -481,6 +524,7 @@ class CaptureScreen(Screen):
         shown = self.setup.apply(image)
         self.stage.show_frame(shown)
         self.recorder.add_frame(shown)
+        self.second.push(shown)
         self._note_size(image)
 
     # -- recording
@@ -564,6 +608,8 @@ class CaptureScreen(Screen):
 
     def leave(self) -> None:
         self.stop_recording()  # a recording never runs on after the camera screen closes
+        if self.second.running:  # the second screen is for one case and never left on
+            self.set_second_screen(False)
         self.ctx.set_full_video(False)
         for key in (self.key_r, self.key_f, self.key_esc):
             key.setEnabled(False)
@@ -731,7 +777,9 @@ class ReviewScreen(Screen):
         col.addWidget(label("Pick the best pictures", "h1", size=26, weight=700))
         col.addWidget(label("Tap the star to put one in the report.", "mut"))
         head.addLayout(col, 1)
+        head.addWidget(button("Compare visits", "b", on_click=self.compare))
         head.addWidget(button("Import files", "b", "usb", self._ask_import))
+        self.comparison = None
         head.addWidget(button("Star one of each view", "b", on_click=self._star_each))
         ll.addLayout(head)
         self.player = None
@@ -849,6 +897,21 @@ class ReviewScreen(Screen):
         if shot:
             self.state.remove_shot(shot.id)
             self.ctx.toast("Picture removed from the case. The saved file is kept.")
+
+    def compare(self) -> None:
+        from catchscope.ui.compare import Comparison
+
+        case = self.state.case
+        others = self.state.other_visits(case)
+        if not others:
+            self.ctx.toast(
+                f"No other visit is saved for hospital number {case.number}."
+                if case.number.strip()
+                else "This patient has no hospital number yet."
+            )
+            return
+        self.comparison = Comparison(case, others, self)
+        self.comparison.open()
 
     def _ask_import(self) -> None:
         kinds = " ".join(f"*{k}" for k in PICTURE_TYPES + VIDEO_TYPES)
@@ -991,6 +1054,15 @@ class ReportScreen(Screen):
                 wrap=True,
             )
         )
+        self.voice = VoiceRecorder(self)
+        self.voice.failed.connect(self._voice_failed)
+        self._voice_clock = QTimer(self)
+        self._voice_clock.setInterval(500)
+        self._voice_clock.timeout.connect(self._show_voice_clock)
+        self._voice_player = None
+        self.voice_host = QWidget()
+        self.voice_row = W.FlowLayout(self.voice_host, 8)
+        ll.addWidget(self.voice_host)
         self.form_host = QWidget()
         self.form = vbox(self.form_host, (4, 8, 12, 8), 16)
         ll.addWidget(scroll(self.form_host), 1)
@@ -1075,6 +1147,86 @@ class ReportScreen(Screen):
             self._buttons()
         self._later.start()
 
+    # -- spoken notes
+    def toggle_voice(self) -> None:
+        if self.voice.recording:
+            self.stop_voice()
+            return
+        case = self.state.case
+        if not voice.microphones():
+            self.ctx.toast("No microphone was found. Plug one in and try again.")
+            return
+        number = len(case.voice) + 1
+        path = case.folder / f"spoken note {number:02d} {uuid.uuid4().hex[:6]}{voice.EXTENSION}"
+        try:
+            self.voice.start(path)
+        except (OSError, RuntimeError, ImportError) as err:
+            self.ctx.toast(f"The note could not be recorded: {err}")
+            return
+        self._voice_clock.start()
+        self._show_voice_clock()
+
+    def stop_voice(self) -> None:
+        if not self.voice.recording:
+            return
+        path = self.voice.path
+        seconds = self.voice.stop()
+        self._voice_clock.stop()
+        if path.exists() and path.stat().st_size > 0:
+            note = self.state.add_voice(path, seconds)
+            self.ctx.toast(f"Spoken note saved, {note.length}")
+        else:
+            self.ctx.toast("The spoken note could not be saved.")
+            self._fill_voice()
+
+    def _voice_failed(self, reason: str) -> None:
+        self._voice_clock.stop()
+        self._fill_voice()
+        self.ctx.toast(f"The note stopped: {reason}")
+
+    def _show_voice_clock(self) -> None:
+        whole = int(self.voice.elapsed())
+        self.voice_button.setText(f"Stop, {whole // 60}:{whole % 60:02d}")
+        self.voice_button.setProperty("kind", "rec")
+        self.voice_button.style().unpolish(self.voice_button)
+        self.voice_button.style().polish(self.voice_button)
+
+    def _fill_voice(self) -> None:
+        W.clear_layout(self.voice_row)
+        self.voice_button = button("Record a spoken note", "chip", on_click=self.toggle_voice)
+        self.voice_button.setToolTip("Speak a note into the microphone. It is kept with the case")
+        self.voice_row.addWidget(self.voice_button)
+        case = self.state.case
+        for number, note in enumerate(case.voice if case else [], 1):
+            chip = button(f"Note {number}, {note.length}", "chip", "next")
+            chip.setToolTip("Play this note")
+            chip.clicked.connect(lambda _=False, n=note: self.play_voice(n))
+            self.voice_row.addWidget(chip)
+        if self.voice.recording:
+            self._show_voice_clock()
+
+    def play_voice(self, note) -> None:
+        if not note.path.exists():
+            self.ctx.toast("That note is no longer on this computer.")
+            return
+        try:
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        except ImportError as err:
+            self.ctx.toast(f"Sound cannot be played on this computer: {err}")
+            return
+        if self._voice_player is None:
+            player = QMediaPlayer(self)
+            player.setAudioOutput(QAudioOutput(self))
+            self._voice_player = player
+        self._voice_player.stop()
+        self._voice_player.setSource(QUrl.fromLocalFile(str(note.path)))
+        self._voice_player.play()
+
+    def leave(self) -> None:
+        self.stop_voice()
+        if self._voice_player is not None:
+            self._voice_player.stop()
+
     def word_copy(self) -> Path:
         """Write the editable copy and say where it is."""
         case = self.state.case
@@ -1145,6 +1297,7 @@ class ReportScreen(Screen):
         for group, ed in self.editors.items():
             set_text(ed, case.texts.get(group, ""))
         set_text(self.conclusion, case.conclusion)
+        self._fill_voice()
         self._buttons()
         self.update_preview()
 
@@ -1329,7 +1482,12 @@ class ShareScreen(Screen):
             badge = b.findChild(QLabel)
             badge.setPixmap(art.icon_pixmap(badge.property("_dest_icon"), t.acci, 30))
             badge.setStyleSheet(f"background:{t.acc};border-radius:16px;")
-        self.details["report"].setText("PDF, " + ("signed" if case.signed else "draft"))
+        spoken = len(case.voice)
+        self.details["report"].setText(
+            "PDF, "
+            + ("signed" if case.signed else "draft")
+            + (f", with {spoken} spoken note{'s' * (spoken != 1)}" if spoken else "")
+        )
         self.details["pictures"].setText(f"{len(case.shots)} in this case")
         videos = len(case.clips)
         self.details["videos"].setText(f"{videos} in this case" if videos else "None in this case")

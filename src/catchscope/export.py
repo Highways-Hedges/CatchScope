@@ -80,6 +80,7 @@ def plan_export(
     if not dest.is_dir():
         raise NotADirectoryError(f"{dest} is not a folder")
     clips = [c for c in case.clips if c.path.exists()] if include.videos else []
+    spoken = [c for c in case.voice if c.path.exists()] if include.report else []
     if not (include.report or include.pictures or clips):
         raise ValueError("Nothing is switched on to copy")
     target = dest / folder_name(case)
@@ -98,6 +99,8 @@ def plan_export(
             (target / "pictures").mkdir()
         if clips:
             (target / "videos").mkdir()
+        if spoken:
+            (target / "spoken notes").mkdir()
 
     steps.append(("Making the folder", make_folder))
     if include.report:
@@ -134,6 +137,16 @@ def plan_export(
                 raise OSError(f"{name} did not copy correctly")
 
         steps.append((f"Video {i}", copy_film))
+    for i, note in enumerate(spoken, 1):
+        name = f"spoken note {i:02d}{note.path.suffix}"
+
+        def copy_note(note=note, name=name) -> None:
+            out = target / "spoken notes" / name
+            shutil.copyfile(note.path, out)
+            if _digest(out) != _digest(note.path):
+                raise OSError(f"{name} did not copy correctly")
+
+        steps.append((f"Spoken note {i}", copy_note))
     if include.viewer:
 
         def write_viewer() -> None:

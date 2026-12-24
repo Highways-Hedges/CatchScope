@@ -90,6 +90,7 @@ class Case:
     sample: bool = False
     shots: list[Shot] = field(default_factory=list)
     clips: list[Clip] = field(default_factory=list)
+    voice: list[Clip] = field(default_factory=list)  # spoken notes
     kept_in: Path | None = None  # set when the case was loaded from disk
     finds: dict[str, list[str]] = field(default_factory=dict)
     texts: dict[str, str] = field(default_factory=dict)
@@ -259,6 +260,14 @@ class AppState(QObject):
         self._saved[case.id] = text
         return True
 
+    def add_voice(self, path: Path, seconds: float) -> Clip:
+        assert self.case is not None
+        note = Clip(id=uuid.uuid4().hex[:8], path=path, seconds=seconds)
+        self.case.voice.append(note)
+        self.case.started = True
+        self.changed.emit()
+        return note
+
     def add_clip(self, path: Path, seconds: float) -> Clip:
         assert self.case is not None
         clip = Clip(id=uuid.uuid4().hex[:8], path=path, seconds=seconds)
@@ -266,6 +275,18 @@ class AppState(QObject):
         self.case.started = True
         self.changed.emit()
         return clip
+
+    def other_visits(self, case: Case) -> list[Case]:
+        """Other saved visits of the same patient (same hospital number), newest first."""
+        number = case.number.strip().casefold()
+        if not number:
+            return []
+        found = [
+            c
+            for c in self.cases
+            if c is not case and c.sample == case.sample and c.number.strip().casefold() == number
+        ]
+        return sorted(found, key=lambda c: c.day, reverse=True)
 
     def waiting(self) -> list[Case]:
         return [c for c in self.today() if c.status == WAITING]

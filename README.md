@@ -20,6 +20,16 @@ What works today:
 - Videos play inside the app at quarter, half, normal or double speed, and any frame can be kept
   as a photo. Pictures and videos can be imported from a flash drive. The report can be opened
   in Word or LibreOffice as an editable copy.
+- Report settings: hospital name, address, logo, a line at the foot, two to four pictures in a row,
+  and whether pictures and the reason are shown.
+- Compare visits: pictures and conclusions of two visits of the same patient (same hospital number)
+  side by side.
+- Spoken notes recorded with the microphone on the Report step, kept with the case and copied at
+  hand-over. Untested with a real microphone so far.
+- Second screen: a view-only copy of the live picture for another PC or TV on the same network,
+  opened in a browser with an address that carries a fresh six-digit code. It is off unless
+  switched on for a case and stops when you leave the capture step. The picture is not encrypted,
+  so it is for the hospital's own network only and must never be opened to the internet.
 - Cases are saved on the computer as you work, with no Save button, and come back at the next start.
 - Arrows and circles on a copy of a picture, a report with tap-to-write findings, sign and amend, PDF.
 - Copy to a pen drive or folder with a small viewer, and printing on A4.

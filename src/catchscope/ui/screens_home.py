@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import shutil
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QFileDialog,
     QGridLayout,
+    QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
     QWidget,
 )
 
+from catchscope import report
 from catchscope.capture import system_camera
 from catchscope.model import DONE, REPORT_DUE, WAITING, Case, data_dir
 from catchscope.theme import THEMES
@@ -442,6 +447,7 @@ class SettingsScreen(Screen):
             )
         )
         root.addWidget(src)
+        root.addWidget(self._report_panel())
         root.addStretch(1)
         vbox(self).addWidget(scroll(inner))
 
@@ -486,6 +492,103 @@ class SettingsScreen(Screen):
             W.passthrough(badge, col)
             b.clicked.connect(lambda _=False, c=cid: self._pick(c))
             self.sources.addWidget(b)
+
+    # -- how reports look
+    def _report_panel(self) -> QWidget:
+        box = panel()
+        lay = vbox(box, (24, 22, 24, 22), 12)
+        lay.addWidget(label("Report", "h2"))
+        lay.addWidget(
+            label("These appear on every report, on screen, in print and in the PDF.", "mut")
+        )
+        self.rep = report.load_setup()
+        self.hospital, self.address, self.footer = QLineEdit(), QLineEdit(), QLineEdit()
+        for edit, caption, attr in (
+            (self.hospital, "Hospital name", "hospital"),
+            (self.address, "Address and phone", "address"),
+            (self.footer, "Line at the foot of the report (optional)", "footer"),
+        ):
+            edit.setAccessibleName(caption)
+            edit.setText(getattr(self.rep, attr))
+            edit.textChanged.connect(lambda v, a=attr: self._set_report(a, v))
+            lay.addWidget(label(caption))
+            lay.addWidget(edit)
+        row = hbox(spacing=8)
+        row.addWidget(label("Pictures in a row"))
+        self.per_row: dict[int, QPushButton] = {}
+        for n in report.PICTURE_SIZES:
+            chip = button(str(n), "chip", checkable=True)
+            chip.setAccessibleName(f"{n} pictures in a row")
+            chip.clicked.connect(lambda _=False, k=n: self._set_report("per_row", k))
+            self.per_row[n] = chip
+            row.addWidget(chip)
+        row.addSpacing(24)
+        self.rep_switches: dict[str, W.Switch] = {}
+        for attr, text in (("show_pictures", "Show pictures"), ("show_reason", "Show the reason")):
+            row.addWidget(label(text))
+            sw = W.Switch(text)
+            sw.toggled.connect(lambda on, a=attr: self._set_report(a, bool(on)))
+            self.rep_switches[attr] = sw
+            row.addWidget(sw)
+            row.addSpacing(12)
+        row.addStretch(1)
+        lay.addLayout(row)
+        logo_row = hbox(spacing=10)
+        self.logo_view = QLabel()
+        self.logo_view.setFixedHeight(56)
+        self.logo_view.setStyleSheet("background:#ffffff;border-radius:8px;padding:4px;")
+        logo_row.addWidget(self.logo_view)
+        logo_row.addWidget(button("Choose a logo", "b", on_click=self._ask_logo))
+        self.no_logo = button("Remove the logo", "b", on_click=self._remove_logo)
+        logo_row.addWidget(self.no_logo)
+        logo_row.addStretch(1)
+        lay.addLayout(logo_row)
+        self._show_report()
+        return box
+
+    def _set_report(self, attr: str, value) -> None:
+        setattr(self.rep, attr, value)
+        report.save_setup(self.rep)
+        self._show_report()
+
+    def _show_report(self) -> None:
+        for n, chip in self.per_row.items():
+            chip.setChecked(n == self.rep.per_row)
+        for attr, sw in self.rep_switches.items():
+            on = getattr(self.rep, attr)
+            sw.blockSignals(True)
+            sw.setChecked(on)
+            sw.set_pos(1.0 if on else 0.0)
+            sw.blockSignals(False)
+        logo = report.load_logo()
+        self.logo_view.setVisible(logo is not None)
+        self.no_logo.setVisible(logo is not None)
+        if logo is not None:
+            self.logo_view.setPixmap(
+                QPixmap.fromImage(logo).scaledToHeight(
+                    48, Qt.TransformationMode.SmoothTransformation
+                )
+            )
+
+    def _ask_logo(self) -> None:
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, "Choose the hospital logo", "", "Pictures (*.png *.jpg *.jpeg *.bmp)"
+        )
+        if chosen:
+            self.set_logo(Path(chosen))
+
+    def set_logo(self, path: Path) -> None:
+        try:
+            report.set_logo(path)
+        except (OSError, ValueError) as err:
+            self.ctx.toast(str(err))
+            return
+        self._show_report()
+        self.ctx.toast("Logo added to the report heading")
+
+    def _remove_logo(self) -> None:
+        report.clear_logo()
+        self._show_report()
 
     def _look_again(self) -> None:
         self.ctx.cameras_changed()
