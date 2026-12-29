@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QResizeEvent
+from PySide6.QtGui import QCloseEvent, QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -212,7 +212,7 @@ class MainWindow(QMainWindow):
             self.toast("Choose a patient from today’s list first.")
             name = "today"
         if name == "capture" and case is not None and not case.ready:
-            self.toast("A name and a hospital number are needed before the camera opens.")
+            self.toast(case.needed)
             name = "patient"
         if name == self.screen_name:
             self._sync_chrome()
@@ -376,6 +376,7 @@ class MainWindow(QMainWindow):
         """The user picks the demo picture or a real camera or capture card."""
         if source_id == self.source_id:
             return
+        system_camera.forget_failures()
         if source_id == "demo":
             self.wanted_source = None
             settings().setValue("source/id", "demo")
@@ -473,6 +474,16 @@ class MainWindow(QMainWindow):
         if problem and problem != self._told_problem:
             self.toast(problem)
         self._told_problem = problem
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt name)
+        # Buttons and pictures pass on the clicks they do not use, so a foot pedal that
+        # acts as an extra mouse button ends up here.
+        if self.screen_name == "capture" and self.screens["capture"].pedal_click(
+            event.button().value
+        ):
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
         if self.screen_name:

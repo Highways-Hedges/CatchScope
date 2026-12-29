@@ -203,3 +203,89 @@ def test_formats_are_tried_largest_first_and_each_size_once():
         [Format(640, 480, 30), Format(720, 576, 15), Format(720, 576, 25), Format(0, 0, 30)]
     )
     assert [(f.size.w, f.size.h, f.fps) for f in ranked] == [(720, 576, 25), (640, 480, 30)]
+
+
+class Rate:
+    def __init__(self, w, h, fps=25):
+        self.w, self.h, self.fps = w, h, fps
+
+    def resolution(self):
+        from PySide6.QtCore import QSize
+
+        return QSize(self.w, self.h)
+
+    def maxFrameRate(self):  # noqa: N802 (Qt name)
+        return self.fps
+
+
+def test_a_card_is_first_opened_in_its_own_default_format():
+    # Forcing the largest listed size stopped a USB card that worked on its default.
+    big, small = Rate(720, 576), Rate(640, 480)
+    tries = [system_camera.format_for_try([small, big], n) for n in range(6)]
+    assert tries == [None, big, None, small, None, big]
+    assert system_camera.format_for_try([], 1) is None
+
+
+def test_a_card_that_opens_but_sends_nothing_is_reported_and_tried_another_way(qtbot, monkeypatch):
+    from PySide6 import QtMultimedia
+    from PySide6.QtCore import QObject, Signal
+
+    asked = []
+
+    class Device:
+        def id(self):
+            return b"usb#silent"
+
+        def description(self):
+            return "Silent Card"
+
+        def videoFormats(self):  # noqa: N802
+            return [Rate(720, 576)]
+
+    class Camera(QObject):
+        errorOccurred = Signal(object, str)  # noqa: N815
+
+        def __init__(self, _device, parent):
+            super().__init__(parent)
+
+        def setCameraFormat(self, f):  # noqa: N802
+            asked.append((f.w, f.h))
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    class Session(QObject):
+        def setCamera(self, _c):  # noqa: N802
+            pass
+
+        def setVideoSink(self, _s):  # noqa: N802
+            pass
+
+    class Watcher:
+        def videoInputs(self):  # noqa: N802
+            return [Device()]
+
+    monkeypatch.setattr(QtMultimedia, "QCamera", Camera)
+    monkeypatch.setattr(QtMultimedia, "QMediaCaptureSession", Session)
+    monkeypatch.setattr(system_camera, "watcher", Watcher)
+    monkeypatch.setattr(system_camera, "FIRST_FRAME_MS", 50)
+    system_camera.forget_failures()
+
+    first = system_camera.SystemCamera("usb#silent")
+    with qtbot.waitSignal(first.signal_lost, timeout=2000) as told:
+        first.start()
+    assert "sent no picture" in told.args[0]
+    assert asked == []
+    first._camera.errorOccurred.emit(None, "late error")  # the same try is not counted twice
+
+    second = system_camera.SystemCamera("usb#silent")
+    assert asked == [(720, 576)]
+    second.start()
+    second.stop()  # leaving the screen is not a fault
+    qtbot.wait(120)
+    system_camera.SystemCamera("usb#silent")
+    assert asked == [(720, 576), (720, 576)]
+    system_camera.forget_failures()

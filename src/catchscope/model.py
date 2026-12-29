@@ -13,6 +13,7 @@ from PySide6.QtCore import QObject, QStandardPaths, Signal
 from PySide6.QtGui import QImage
 
 from catchscope.capture.demo_scope import demo_image
+from catchscope.hospital_number import load_format
 from catchscope.organs import PROCEDURES, Procedure, sentence_for, toggle_finding
 
 WAITING, REPORT_DUE, DONE = "Waiting", "Report due", "Done"
@@ -106,9 +107,29 @@ class Case:
         return PROCEDURES[self.proc]
 
     @property
+    def begun(self) -> bool:
+        """Something is already kept under this number, so the number was accepted."""
+        return bool(
+            self.sample or self.started or self.shots or self.clips or self.voice or self.signed
+        )
+
+    @property
+    def needed(self) -> str:
+        """What is still missing before the camera opens, in words. Empty when nothing is.
+
+        The hospital's number format applies to new cases only: a case that already has
+        something in it was accepted under the format of its day and always opens.
+        """
+        if not (self.name.strip() and self.number.strip()):
+            return "A name and a hospital number are needed before the camera opens."
+        if self.begun:
+            return ""
+        fmt = load_format()
+        return "" if fmt.fits(fmt.tidy(self.number)) else f"The hospital number must be {fmt.rule}."
+
+    @property
     def ready(self) -> bool:
-        """A name and a hospital number are needed before the camera opens."""
-        return bool(self.name.strip() and self.number.strip())
+        return not self.needed
 
     @property
     def initials(self) -> str:

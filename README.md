@@ -17,6 +17,10 @@ What works today:
   video, and saved profiles. Photos and videos are saved as shown.
 - Capture cards the system lists as a camera appear as soon as they are plugged in, are remembered,
   and reconnect by themselves.
+- Foot pedals that act as a USB keyboard or an extra mouse button. F5 takes a photo from the start.
+  Settings can learn any other pedal and set each one to take a photo or start and stop the video.
+- A hospital number format chosen in Settings: digits only, letters then digits, or as Gilead Health
+  writes them, with the number of digits set by the hospital. New patients are checked against it.
 - Videos play inside the app at quarter, half, normal or double speed, and any frame can be kept
   as a photo. Pictures and videos can be imported from a flash drive. The report can be opened
   in Word or LibreOffice as an editable copy.
@@ -66,20 +70,124 @@ checking it in its own setting. See [docs/intended-use.md](docs/intended-use.md)
 
 The order of work is in [docs/roadmap.md](docs/roadmap.md).
 
-## Run it from source
+## Build it from source
 
-You need Python 3.11 or later.
+You need Python 3.11 or later (64-bit) and about 2 GB of free disk space. Every
+command is typed in the CatchScope folder, the one that holds this README.
 
+### Windows 10 or 11
+
+**1. Install Python.** Download the 64-bit Windows installer from
+[python.org/downloads](https://www.python.org/downloads/windows/). If the installer
+offers "Add python.exe to PATH", tick it. Then open PowerShell (Start menu, type
+`powershell`) and check it:
+
+```powershell
+py --version
 ```
-python -m venv .venv
-.venv/bin/pip install -e ".[dev]"        # Windows: .venv\Scripts\pip
-.venv/bin/catchscope
+
+It should print 3.11 or later. If `py` is not found, try `python --version`, and
+use `python` in place of `py` in step 3.
+
+**2. Get the source.** Either download
+[the ZIP file](https://github.com/Highways-Hedges/CatchScope/archive/refs/heads/main.zip),
+right-click it, choose Extract All, and open PowerShell in the extracted folder that
+holds `README.md` and `pyproject.toml`. Or, with [Git](https://git-scm.com/download/win):
+
+```powershell
+cd $HOME
+git clone https://github.com/Highways-Hedges/CatchScope.git
+cd CatchScope
 ```
 
-On Linux, Qt needs a few system libraries:
-`sudo apt install libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libva2 libva-drm2 libpulse0 libxrandr2 libxrender1`.
+**3. Set up the build tools.** This makes a private Python folder called `.venv`, so
+nothing else on the computer changes. The second command downloads several hundred
+megabytes.
+
+```powershell
+py -m venv .venv
+.venv\Scripts\python -m pip install -e ".[dev]"
+```
+
+**4. Try it before building** (optional):
+
+```powershell
+.venv\Scripts\python -m catchscope
+```
+
+**5. Build the app.** Close CatchScope first if it is running.
+
+```powershell
+.venv\Scripts\python packaging\build.py
+```
+
+It takes a few minutes. The result is `dist\CatchScope\CatchScope.exe`.
+
+**6. Install it.** Copy the whole `dist\CatchScope` folder, not only the `.exe`, to
+where you want it, for example `C:\CatchScope`. Right-click `CatchScope.exe` to pin it
+or make a shortcut. The computer that runs it does not need Python.
+
+**To update later,** get the new source and build again. With Git:
+
+```powershell
+git pull
+.venv\Scripts\python -m pip install -e ".[dev]"
+.venv\Scripts\python packaging\build.py
+```
+
+With a ZIP file, extract the new one to a new folder and repeat steps 3 to 6. Your cases
+and settings are kept elsewhere, in your Windows user folder, so replacing the app does
+not touch them.
+
+**If something goes wrong**
+
+| What you see | What to do |
+| --- | --- |
+| `py` or `python` is not recognised, or the Microsoft Store opens | Install Python from python.org, then open a new PowerShell window |
+| `No matching distribution found for PySide6` | Python is 32-bit, or too new for PySide6. Install a 64-bit Python 3.13 or 3.14, delete `.venv`, and repeat step 3 |
+| `Access is denied` or `PermissionError` while building | CatchScope is still running from `dist`. Close it and build again |
+| "Windows protected your PC" when starting it | The app is not signed. Choose More info, then Run anyway |
+| The app does not start on another computer | The whole `CatchScope` folder was not copied |
+| No picture from the capture card | Close other capture software, then Settings, Video source, Look again |
+
+### Linux
+
+These are for Debian and Ubuntu:
+
+```bash
+sudo apt install git python3-venv binutils libegl1 libgl1 libxkbcommon0 libfontconfig1 \
+  libdbus-1-3 libva2 libva-drm2 libpulse0 libxrandr2 libxrender1
+git clone https://github.com/Highways-Hedges/CatchScope.git
+cd CatchScope
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m catchscope          # try it
+.venv/bin/python packaging/build.py     # build it
+```
+
+The result is `dist/CatchScope/CatchScope`. Keep the whole folder together. It runs on
+systems as new as, or newer than, the one it was built on.
+
+### macOS
+
+Install Python from [python.org/downloads](https://www.python.org/downloads/macos/), then in Terminal:
+
+```bash
+git clone https://github.com/Highways-Hedges/CatchScope.git
+cd CatchScope
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m catchscope          # try it
+.venv/bin/python packaging/build.py     # build it
+```
+
+The result is `dist/CatchScope.app`. Use with a camera on macOS is untested.
+
+Each system builds only its own version: build on Windows for Windows, and so on.
 
 ## Test it
+
+On Windows, use `.venv\Scripts\` in place of `.venv/bin/`.
 
 ```
 .venv/bin/ruff check .

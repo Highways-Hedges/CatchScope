@@ -7,7 +7,7 @@ loaded only when asked for, so the app still starts where it is missing.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QCoreApplication, QObject
+from PySide6.QtCore import QCoreApplication, QObject, QTimer
 
 from catchscope.capture.source import FrameSource, SourceInfo
 
@@ -63,8 +63,30 @@ def plain_error(text: str) -> str:
     return text or "The capture card stopped sending a picture"
 
 
-# How many times each card failed to start, so the next try uses another format.
+# How many times each card failed to give a picture, so the next try uses another format.
 _failed_starts: dict[str, int] = {}
+
+# A card may open without complaint and still send nothing. Analogue cards need a
+# second or two to find the picture, so this is longer than that.
+FIRST_FRAME_MS = 6000
+
+
+def forget_failures() -> None:
+    """Start again from each card's own default format."""
+    _failed_starts.clear()
+
+
+def format_for_try(formats: list, failures: int):
+    """The format to ask for, or None to leave the card on its own default.
+
+    The default comes first because the maker chose it, and old USB cards list
+    sizes they cannot really deliver. It is tried again at every other attempt,
+    since a failure may only mean that another program held the card.
+    """
+    ranked = ranked_formats(formats)
+    if failures % 2 == 0 or not ranked:
+        return None
+    return ranked[(failures // 2) % len(ranked)]
 
 
 def ranked_formats(formats: list) -> list:
@@ -97,11 +119,9 @@ class SystemCamera(FrameSource):
         self._id = device_id
         self._name = device.description()
         self._camera = QCamera(device, self)
-        # Ask for a format the card itself offers. After a failed start the next
-        # one down is tried, in case the card cannot deliver its largest.
-        formats = ranked_formats(list(device.videoFormats()))
-        if formats:
-            self._camera.setCameraFormat(formats[_failed_starts.get(device_id, 0) % len(formats)])
+        chosen = format_for_try(list(device.videoFormats()), _failed_starts.get(device_id, 0))
+        if chosen is not None:
+            self._camera.setCameraFormat(chosen)
         self._session = QMediaCaptureSession(self)
         self._sink = QVideoSink(self)
         self._session.setCamera(self._camera)
@@ -111,6 +131,12 @@ class SystemCamera(FrameSource):
         self._size = (0, 0)  # not known until the card says, or the first frame arrives
         self._fps = 0.0
         self._got_frame = False
+        self._failed = False
+        self.system_message = ""  # the system's own words for the last fault
+        self._waiting = QTimer(self)
+        self._waiting.setSingleShot(True)
+        self._waiting.setInterval(FIRST_FRAME_MS)
+        self._waiting.timeout.connect(self._no_picture)
 
     def info(self) -> SourceInfo:
         fmt = self._camera.cameraFormat()
@@ -123,24 +149,41 @@ class SystemCamera(FrameSource):
         return SourceInfo(self._name, self._size[0], self._size[1], self._fps)
 
     def start(self) -> None:
+        self._failed = False
+        self._waiting.start()
         self._camera.start()
 
     def stop(self) -> None:
+        self._waiting.stop()
         self._camera.stop()
 
     def is_running(self) -> bool:
         return self._camera.isActive()
 
     def _on_error(self, _error, text: str) -> None:
-        if not self._got_frame:
-            _failed_starts[self._id] = _failed_starts.get(self._id, 0) + 1
+        self.system_message = text
+        self._count_failure()
         self.signal_lost.emit(plain_error(text))
+
+    def _no_picture(self) -> None:
+        """The card opened but nothing came. Without this the screen would stay black for good."""
+        self._count_failure()
+        self.signal_lost.emit(
+            "The capture card opened but sent no picture. "
+            "Check that the endoscope is on and its video cable is in the card"
+        )
+
+    def _count_failure(self) -> None:
+        self._waiting.stop()
+        if not self._got_frame and not self._failed:  # one failed try counts once
+            self._failed = True
+            _failed_starts[self._id] = _failed_starts.get(self._id, 0) + 1
 
     def _on_frame(self, frame) -> None:
         image = frame.toImage()
         if not image.isNull():
             if not self._got_frame:
-                self._got_frame = True
-                _failed_starts.pop(self._id, None)  # this format works; keep using it
+                self._got_frame = True  # the count stays, so this format is used again
+                self._waiting.stop()
             self._size = (image.width(), image.height())
             self.frame_ready.emit(image)

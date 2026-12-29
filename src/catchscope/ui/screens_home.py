@@ -6,10 +6,11 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QFileDialog,
     QGridLayout,
     QLabel,
@@ -19,11 +20,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from catchscope import report
+from catchscope import hospital_number, pedal, report
 from catchscope.capture import system_camera
 from catchscope.model import DONE, REPORT_DUE, WAITING, Case, data_dir
 from catchscope.theme import THEMES
 from catchscope.ui import widgets as W
+from catchscope.ui.learn_pedal import LearnPedal
 from catchscope.ui.widgets import T, button, hbox, label, panel, vbox
 
 _NUMBER_WORDS = (
@@ -447,6 +449,8 @@ class SettingsScreen(Screen):
             )
         )
         root.addWidget(src)
+        root.addWidget(self._pedal_panel())
+        root.addWidget(self._number_panel())
         root.addWidget(self._report_panel())
         root.addStretch(1)
         vbox(self).addWidget(scroll(inner))
@@ -492,6 +496,175 @@ class SettingsScreen(Screen):
             W.passthrough(badge, col)
             b.clicked.connect(lambda _=False, c=cid: self._pick(c))
             self.sources.addWidget(b)
+
+    # -- the foot pedal
+    def _pedal_panel(self) -> QWidget:
+        box = panel()
+        lay = vbox(box, (24, 22, 24, 22), 12)
+        head = hbox(spacing=10)
+        head.addWidget(label("Foot pedal", "h2"))
+        head.addStretch(1)
+        self.learn = button("Learn a pedal", "b", on_click=self._learn_pedal)
+        self.learn.setToolTip("Press your pedal once and choose what it does")
+        head.addWidget(self.learn)
+        lay.addLayout(head)
+        lay.addWidget(
+            label(
+                "Works on the Capture step while CatchScope is the window in front. "
+                "Close other capture software, which may take the pedal press for itself.",
+                "mut",
+                wrap=True,
+            )
+        )
+        self.pedal_host = QWidget()
+        self.pedal_rows = vbox(self.pedal_host, 0, 10)
+        lay.addWidget(self.pedal_host)
+        self._show_pedals()
+        return box
+
+    def _show_pedals(self) -> None:
+        W.clear_layout(self.pedal_rows)
+        self.pedal_chips: list[dict[str, QPushButton]] = []
+        self.pedal_removes: list[QPushButton] = []
+        pedals = pedal.load_pedals()
+        for p in pedals:
+            host = QWidget()
+            row = hbox(host, 0, 8)
+            name = label(p.name, "strong")
+            name.setMinimumWidth(170)
+            row.addWidget(name)
+            chips = {}
+            for action, text in pedal.ACTIONS.items():
+                chip = button(text, "chip", checkable=True)
+                chip.setChecked(p.action == action)
+                chip.setAccessibleName(f"{p.name}: {text}")
+                chip.clicked.connect(lambda _=False, q=p, a=action: self._set_pedal(q, a))
+                chips[action] = chip
+                row.addWidget(chip)
+            row.addStretch(1)
+            gone = button("Remove", "b", on_click=lambda _=False, q=p: self._forget_pedal(q))
+            row.addWidget(gone)
+            self.pedal_chips.append(chips)
+            self.pedal_removes.append(gone)
+            self.pedal_rows.addWidget(host)
+        if not pedals:
+            self.pedal_rows.addWidget(label("No pedal is set up. Choose Learn a pedal.", "mut"))
+
+    def _set_pedal(self, p: pedal.Pedal, action: str) -> None:
+        pedal.assign(pedal.Pedal(p.code, p.kind, action))
+        # Rebuilding would delete the chip being clicked, so wait until the click is over.
+        QTimer.singleShot(0, self, self._show_pedals)
+
+    def _forget_pedal(self, p: pedal.Pedal) -> None:
+        pedal.forget(p)
+        QTimer.singleShot(0, self, self._show_pedals)
+
+    def _learn_pedal(self) -> None:
+        self.learning = LearnPedal(self)
+        self.learning.accepted.connect(self._learned)
+        self.learning.open()
+
+    def _learned(self) -> None:
+        p = self.learning.learned
+        pedal.assign(p)
+        self._show_pedals()
+        self.ctx.toast(f"{p.name} is set: {pedal.ACTIONS[p.action].lower()}.")
+
+    # -- the hospital number
+    def _number_panel(self) -> QWidget:
+        box = panel()
+        lay = vbox(box, (24, 22, 24, 22), 12)
+        lay.addWidget(label("Hospital number", "h2"))
+        lay.addWidget(
+            label(
+                "New patients must have a number of this kind. Cases already begun keep theirs.",
+                "mut",
+                wrap=True,
+            )
+        )
+        self.num = hospital_number.load_format()
+        host = QWidget()
+        flow = W.FlowLayout(host, 8)
+        self.num_kinds: dict[str, QPushButton] = {}
+        for kind, text in hospital_number.KINDS.items():
+            chip = button(text, "chip", checkable=True)
+            chip.clicked.connect(lambda _=False, k=kind: self._set_number_kind(k))
+            self.num_kinds[kind] = chip
+            flow.addWidget(chip)
+        lay.addWidget(host)
+        row = hbox(spacing=10)
+        self.num_prefix = QLineEdit()
+        self.num_prefix.setMaxLength(8)
+        self.num_prefix.setFixedWidth(130)
+        self.num_prefix.setAccessibleName("Letters before the dash")
+        self.num_prefix.textEdited.connect(self._set_number_prefix)
+        self.num_counts: dict[str, QComboBox] = {}
+        self.num_parts: dict[str, list[QWidget]] = {}
+        for attr, text, most in (
+            ("prefix", "Letters before the dash", 0),
+            ("letters", "Number of letters", hospital_number.MAX_LETTERS),
+            ("digits", "Number of digits", hospital_number.MAX_DIGITS),
+        ):
+            caption = label(text)
+            if attr == "prefix":
+                edit: QWidget = self.num_prefix
+            else:
+                edit = QComboBox()
+                edit.addItems([str(n) for n in range(1, most + 1)])
+                edit.setFixedWidth(90)
+                edit.setAccessibleName(text)
+                edit.activated.connect(lambda i, a=attr: self._set_number(a, i + 1))
+                self.num_counts[attr] = edit
+            self.num_parts[attr] = [caption, edit]
+            row.addWidget(caption)
+            row.addWidget(edit)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.num_rule = label("", "strong", wrap=True)
+        lay.addWidget(self.num_rule)
+        self._show_number()
+        return box
+
+    def _set_number_kind(self, kind: str) -> None:
+        if kind != self.num.kind:
+            self.num.kind = kind
+            if kind in hospital_number.STARTS:
+                letters, self.num.digits = hospital_number.STARTS[kind]
+                self.num.letters = letters or self.num.letters
+        self._number_changed()
+
+    def _set_number(self, attr: str, value: int) -> None:
+        setattr(self.num, attr, value)
+        self._number_changed()
+
+    def _set_number_prefix(self, text: str) -> None:
+        self.num.prefix = hospital_number.clean_prefix(text)
+        self._number_changed()
+
+    def _number_changed(self) -> None:
+        hospital_number.save_format(self.num)
+        self._show_number()
+
+    def _show_number(self) -> None:
+        kind = self.num.kind
+        for k, chip in self.num_kinds.items():
+            chip.setChecked(k == kind)
+        shown = {
+            "prefix": kind == hospital_number.GILEAD,
+            "letters": kind == hospital_number.LETTERS,
+            "digits": kind != hospital_number.ANY,
+        }
+        for attr, parts in self.num_parts.items():
+            for part in parts:
+                part.setVisible(shown[attr])
+        for attr, box in self.num_counts.items():
+            box.setCurrentIndex(getattr(self.num, attr) - 1)
+        if self.num_prefix.text() != self.num.prefix:
+            self.num_prefix.setText(self.num.prefix)
+        rule = self.num.rule
+        self.num_rule.setText(
+            rule[0].upper() + rule[1:] + "." if rule else "Any letters, digits and signs."
+        )
 
     # -- how reports look
     def _report_panel(self) -> QWidget:
@@ -591,6 +764,7 @@ class SettingsScreen(Screen):
         self._show_report()
 
     def _look_again(self) -> None:
+        system_camera.forget_failures()
         self.ctx.cameras_changed()
         found = len(system_camera.list_cameras())
         self.ctx.toast(

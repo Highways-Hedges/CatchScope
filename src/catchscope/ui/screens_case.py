@@ -23,12 +23,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from catchscope import art, picture
+from catchscope import art, pedal, picture
 from catchscope.capture import voice
 from catchscope.capture.demo_scope import DemoScopeCamera
 from catchscope.capture.recorder import EXTENSION, VideoRecorder
 from catchscope.capture.voice import VoiceRecorder
 from catchscope.export import Include, plan_export
+from catchscope.hospital_number import load_format
 from catchscope.model import CONSULTANTS, PICTURE_TYPES, VIDEO_TYPES
 from catchscope.organs import PROCEDURES
 from catchscope.report import build_document, write_for_word, write_pdf
@@ -82,12 +83,14 @@ class PatientScreen(Screen):
         self.name, self.age, self.number = QLineEdit(), QLineEdit(), QLineEdit()
         self.name.setPlaceholderText("Type a name")
         self.age.setPlaceholderText("46, female")
-        self.number.setPlaceholderText("H-00000")
         row = hbox(spacing=16)
         row.addWidget(field("Full name", self.name), 2)
         row.addWidget(field("Age and sex", self.age), 1)
         row.addWidget(field("Hospital number", self.number), 1)
         ll.addLayout(row)
+        self.number_note = label("", "mut", wrap=True)
+        self.number_note.setAlignment(Qt.AlignmentFlag.AlignRight)
+        ll.addWidget(self.number_note)
 
         ll.addWidget(label("Procedure", "h2"))
         self.proc_row = hbox(spacing=12)
@@ -165,6 +168,7 @@ class PatientScreen(Screen):
         self.name.textChanged.connect(lambda v: self._edit("name", v))
         self.age.textChanged.connect(lambda v: self._edit("age_sex", v))
         self.number.textChanged.connect(lambda v: self._edit("number", v))
+        self.number.editingFinished.connect(self._tidy_number)
         self.referred.textChanged.connect(lambda v: self._edit("referred_by", v))
         self.consultant.currentTextChanged.connect(lambda v: self._edit("consultant", v))
         self.reason.textChanged.connect(lambda: self._edit("reason", self.reason.toPlainText()))
@@ -179,6 +183,15 @@ class PatientScreen(Screen):
         setattr(case, attr, value)
         self._confirm()
         self.ctx.refresh_header()
+
+    def _tidy_number(self) -> None:
+        """Runs when the user leaves the number: capitals, spaces, and Gilead's zeros."""
+        case = self.state.case
+        if case is not None and not case.begun:  # an accepted number is never rewritten
+            self.number.setText(load_format().tidy(case.number))
+
+    def leave(self) -> None:
+        self._tidy_number()
 
     def _pick_proc(self, key: str) -> None:
         case = self.state.case
@@ -196,11 +209,15 @@ class PatientScreen(Screen):
         self.tell.setText(
             "Ask the patient to say their name, then check it against the wristband."
             if ok
-            else "A name and a hospital number are needed before the camera opens."
+            else case.needed
         )
+        fmt = load_format()
+        wrong = bool(case.number.strip()) and not case.begun and not fmt.fits(fmt.tidy(case.number))
+        self.number_note.setText(f"The hospital number must be {fmt.rule}." if wrong else "")
+        self.number_note.setVisible(wrong)
         self.c_name.setText(case.name or "New patient")
         self.c_age.setText(case.age_sex)
-        self.c_num.setText(case.number)
+        self.c_num.setText(case.number if case.begun else load_format().tidy(case.number))
         self.c_proc.setText(case.procedure.name)
         self.c_doc.setText(case.consultant)
         self.open_camera.setEnabled(ok)
@@ -209,6 +226,7 @@ class PatientScreen(Screen):
         case = self.state.case
         if case is None:
             return
+        self.number.setPlaceholderText(load_format().example or "H-00000")
         set_text(self.name, case.name)
         set_text(self.age, case.age_sex)
         set_text(self.number, case.number)
@@ -242,7 +260,8 @@ class CaptureScreen(Screen):
         col = vbox()
         col.addStretch(1)
         col.addWidget(label("Photo", size=18, weight=700))
-        col.addWidget(label("Foot pedal or space", "mut"))
+        self.photo_keys = label("", "mut")
+        col.addWidget(self.photo_keys)
         col.addStretch(1)
         bl.addLayout(col)
         self.record = button("Record", "b", on_click=self.toggle_recording, min_height=56)
@@ -321,6 +340,50 @@ class CaptureScreen(Screen):
         for key, slot in ((self.key_f, self.toggle_full), (self.key_esc, self._leave_full)):
             key.setContext(Qt.ShortcutContext.WindowShortcut)
             key.activated.connect(slot)
+            key.setEnabled(False)
+        for key in (self.space, self.key_r):
+            key.setAutoRepeat(False)  # holding it down is one press, not thirty
+        self.pedals: list[pedal.Pedal] = []
+        self.pedal_keys: list[QShortcut] = []
+
+    # -- the foot pedal
+    def _press(self, action: str) -> None:
+        self.toggle_recording() if action == pedal.VIDEO else self.snap()
+
+    def pedal_click(self, code: int) -> bool:
+        """A pedal that acts as a mouse button. True if the click belonged to one."""
+        for p in self.pedals:
+            if p.kind == pedal.MOUSE and p.code == code:
+                self._press(p.action)
+                return True
+        return False
+
+    def _pedals_on(self) -> None:
+        self._pedals_off()
+        self.pedals = pedal.load_pedals()
+        for p in self.pedals:
+            if p.kind != pedal.KEY:
+                continue
+            key = QShortcut(p.keys, self)
+            key.setContext(Qt.ShortcutContext.WindowShortcut)
+            key.setAutoRepeat(False)
+            key.activated.connect(lambda a=p.action: self._press(a))
+            self.pedal_keys.append(key)
+        # Two shortcuts on one key cancel each other out in Qt, so the pedal's choice wins.
+        taken = [p.keys for p in self.pedals if p.kind == pedal.KEY]
+        for key in (self.space, self.key_r, self.key_f, self.key_esc):
+            key.setEnabled(key.key() not in taken)
+        names = [p.name for p in self.pedals if p.action == pedal.PHOTO]
+        if self.space.isEnabled():
+            names.append("Space")
+        self.photo_keys.setText(" or ".join(names[-2:]))
+
+    def _pedals_off(self) -> None:
+        for key in self.pedal_keys:
+            key.setEnabled(False)
+            key.deleteLater()
+        self.pedal_keys, self.pedals = [], []
+        for key in (self.space, self.key_r, self.key_f, self.key_esc):
             key.setEnabled(False)
 
     # -- the picture tools
@@ -596,10 +659,7 @@ class CaptureScreen(Screen):
         self.stage.frozen = False
         self.stage.octagon = isinstance(src, DemoScopeCamera)
         self.freeze.setChecked(False)
-        self.space.setEnabled(True)
-        self.key_r.setEnabled(True)
-        self.key_f.setEnabled(True)
-        self.key_esc.setEnabled(True)
+        self._pedals_on()
         self.ctx.themes.set_capturing(True)
         try:
             src.start()
@@ -611,8 +671,7 @@ class CaptureScreen(Screen):
         if self.second.running:  # the second screen is for one case and never left on
             self.set_second_screen(False)
         self.ctx.set_full_video(False)
-        for key in (self.key_r, self.key_f, self.key_esc):
-            key.setEnabled(False)
+        self._pedals_off()
         src = self.ctx.source
         src.stop()
         for sig, slot in (
@@ -623,7 +682,6 @@ class CaptureScreen(Screen):
                 sig.disconnect(slot)
             except (RuntimeError, TypeError):
                 pass
-        self.space.setEnabled(False)
         self._retry.stop()
         self.ctx.themes.set_capturing(False)
 
@@ -638,6 +696,9 @@ class CaptureScreen(Screen):
         self.stage.message = f"No picture. {reason}."
         if self.ctx.source_id not in ("demo", "custom"):
             self.stage.message += "\nCatchScope tries again by itself every few seconds."
+            words = getattr(self.ctx.source, "system_message", "")
+            if words:  # the exact words help whoever is asked to find the fault
+                self.stage.message += f"\nSystem message: {words}"
             self._retry.start()
         self.stage.update()
 
