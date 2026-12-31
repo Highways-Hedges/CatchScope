@@ -64,19 +64,34 @@ def paint_marks(painter: QPainter, rect: QRectF, marks: list[Mark]) -> None:
     painter.restore()
 
 
-def marked_image(shot: Shot, width: int = 480, octagon: bool = True) -> QImage:
-    """A copy of the picture with its marks drawn on. The original is untouched."""
-    src = crop_to_aspect(shot.image)
+def whole_rect(image: QImage, box: QRectF) -> QRectF:
+    """Where the whole of a picture sits inside a box, keeping its shape."""
+    if image.isNull() or image.height() == 0:
+        return box
+    scale = min(box.width() / image.width(), box.height() / image.height())
+    w, h = image.width() * scale, image.height() * scale
+    return QRectF(box.x() + (box.width() - w) / 2, box.y() + (box.height() - h) / 2, w, h)
+
+
+def marked_image(shot: Shot, width: int = 480, octagon: bool = True, whole: bool = False) -> QImage:
+    """A copy of the picture with its marks drawn on. The original is untouched.
+
+    ``whole`` is for X-ray pictures: nothing is cut off. The picture is fitted
+    onto black and keeps every edge and corner.
+    """
     out = QImage(width, round(width / 1.2), QImage.Format.Format_ARGB32)
-    out.fill(Qt.GlobalColor.white)
+    out.fill(Qt.GlobalColor.black if whole else Qt.GlobalColor.white)
     painter = QPainter(out)
     painter.setRenderHints(
         QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
     )
     rect = QRectF(0, 0, out.width(), out.height())
-    if octagon:
-        painter.setClipPath(oct_path(rect))
-    painter.drawImage(rect, src)
+    if whole:
+        painter.drawImage(whole_rect(shot.image, rect), shot.image)
+    else:
+        if octagon:
+            painter.setClipPath(oct_path(rect))
+        painter.drawImage(rect, crop_to_aspect(shot.image))
     paint_marks(painter, rect, shot.marks)
     painter.end()
     return out
@@ -181,6 +196,17 @@ def report_html(case: Case, setup: ReportSetup | None = None, logo: QImage | Non
     lines = "".join(
         f'<p style="margin:0 0 6px 0"><b>{e(g)}.</b> {e(t)}</p>' for g, t in case.report_lines()
     )
+    extra = case.detail_lines()
+    details = (
+        '<table width="100%" cellspacing="0" cellpadding="2" style="margin:0 0 8px 0">'
+        + "".join(
+            f'<tr><td width="34%"><b>{e(caption)}:</b></td><td>{e(text)}</td></tr>'
+            for caption, text in extra
+        )
+        + "</table>"
+        if extra
+        else ""
+    )
     conclusion = (
         (
             f'<table width="100%" cellpadding="8" style="margin-top:8px"><tr><td bgcolor="#eef1f5">'
@@ -225,7 +251,7 @@ def report_html(case: Case, setup: ReportSetup | None = None, logo: QImage | Non
 <tr><td width="50%"><b>Name:</b> {e(case.name)}</td><td><b>Number:</b> {e(case.number)}</td></tr>
 <tr><td><b>Age, sex:</b> {e(case.age_sex)}</td><td><b>Consultant:</b> {e(case.consultant)}</td></tr>
 {reason}</table>
-{pictures}{lines}{conclusion}{sign}{footer}</body></html>"""
+{pictures}{details}{lines}{conclusion}{sign}{footer}</body></html>"""
 
 
 def build_document(case: Case) -> QTextDocument:
@@ -236,7 +262,7 @@ def build_document(case: Case) -> QTextDocument:
         doc.addResource(
             QTextDocument.ResourceType.ImageResource,
             QUrl(f"shot:{shot.id}"),
-            marked_image(shot, max(480, width * 3)),
+            marked_image(shot, max(480, width * 3), whole=case.procedure.xray),
         )
     logo = load_logo()
     if logo is not None:

@@ -35,6 +35,9 @@ def case_to_dict(case: Case) -> dict:
         "reason": case.reason,
         "finds": case.finds,
         "texts": case.texts,
+        "details": {
+            key: case.details[key] for key, _, _ in case.procedure.details if case.details.get(key)
+        },
         "conclusion": case.conclusion,
         "signed": case.signed,
         "signed_at": case.signed_at.isoformat() if case.signed_at else None,
@@ -99,6 +102,8 @@ def case_from_dict(d: dict, folder: Path) -> Case:
         signed_at=datetime.fromisoformat(d["signed_at"]) if d.get("signed_at") else None,
         started=bool(d.get("started")),
     )
+    known = {key for key, _, _ in case.procedure.details}
+    case.details = {k: str(v) for k, v in d.get("details", {}).items() if k in known}
     sites = len(case.procedure.sites)
     for s in d.get("shots", []):
         path = folder / Path(s["file"]).name

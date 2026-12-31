@@ -5,12 +5,21 @@ build-backend = "hatchling.build"
 [project]
 name = "catchscope"
 dynamic = ["version"]
-description = "Open source endoscopy video and image capture with reporting"
+description = "Open source endoscopy and X-ray video and image capture with reporting"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["PySide6>=6.7"]
+dependencies = [
+  "PySide6>=6.7",
+  # DICOM from X-ray machines: reading, receiving, and the decoders for compressed pictures.
+  "pydicom>=3.0",
+  "pynetdicom>=3.0",
+  "numpy>=1.26",
+  "pylibjpeg>=2.0",
+  "pylibjpeg-libjpeg>=2.1",
+  "pylibjpeg-openjpeg>=2.3",
+]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "Intended Audience :: Healthcare Industry",

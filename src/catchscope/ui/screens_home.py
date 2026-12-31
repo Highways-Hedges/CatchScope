@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from catchscope import hospital_number, pedal, report
+from catchscope import dicom_receive, hospital_number, pedal, report
 from catchscope.capture import system_camera
 from catchscope.model import DONE, REPORT_DUE, WAITING, Case, data_dir
 from catchscope.theme import THEMES
@@ -129,7 +129,7 @@ class TodayScreen(Screen):
         ll.addWidget(scroll(self.rows_host), 1)
         ll.addWidget(
             label(
-                "The six patients here at the start are samples. Patients you add are saved on "
+                "The eight patients here at the start are samples. Patients you add are saved on "
                 "this computer and stay on this list for the day. Older ones are in the Library.",
                 "mut",
                 wrap=True,
@@ -452,6 +452,7 @@ class SettingsScreen(Screen):
         root.addWidget(self._pedal_panel())
         root.addWidget(self._number_panel())
         root.addWidget(self._report_panel())
+        root.addWidget(self._xray_panel())
         root.addStretch(1)
         vbox(self).addWidget(scroll(inner))
 
@@ -464,6 +465,7 @@ class SettingsScreen(Screen):
         self.dim.setChecked(themes.dim_while_capturing)
         self.dim.set_pos(1.0 if themes.dim_while_capturing else 0.0)
         self.dim.blockSignals(False)
+        self._show_receive()
         W.clear_layout(self.sources)
         current = self.ctx.source_id
         options = [("demo", "Demo picture", "A drawn picture, for trying the app")]
@@ -496,6 +498,99 @@ class SettingsScreen(Screen):
             W.passthrough(badge, col)
             b.clicked.connect(lambda _=False, c=cid: self._pick(c))
             self.sources.addWidget(b)
+
+    # -- the X-ray machine
+    def _xray_panel(self) -> QWidget:
+        box = panel()
+        lay = vbox(box, (24, 22, 24, 22), 12)
+        head = hbox(spacing=12)
+        col = vbox(spacing=2)
+        col.addWidget(label("Receive from the X-ray machine", "h2"))
+        col.addWidget(
+            label(
+                "Lets an angiography machine or C-arm send its pictures here over the hospital "
+                "network (DICOM). Pictures whose patient number matches the open case go into it; "
+                "the rest wait until someone decides.",
+                "mut",
+                wrap=True,
+            )
+        )
+        head.addLayout(col, 1)
+        self.receive = W.Switch("Receive from the X-ray machine")
+        self.receive.toggled.connect(lambda _on: self._apply_receive())
+        head.addWidget(self.receive)
+        lay.addLayout(head)
+        row = hbox(spacing=16)
+        self.receive_port, self.receive_title, self.receive_only = (
+            QLineEdit(),
+            QLineEdit(),
+            QLineEdit(),
+        )
+        self.receive_only.setPlaceholderText("Any machine")
+        for caption, editor, stretch in (
+            ("Port", self.receive_port, 1),
+            ("This computer's name (AE title)", self.receive_title, 2),
+            ("Only accept from this machine's name", self.receive_only, 2),
+        ):
+            cell = QWidget()
+            cl = vbox(cell, 0, 5)
+            cap = QLabel(caption)
+            cap.setBuddy(editor)
+            editor.setAccessibleName(caption)
+            cl.addWidget(cap)
+            cl.addWidget(editor)
+            editor.editingFinished.connect(self._apply_receive)
+            row.addWidget(cell, stretch)
+        lay.addLayout(row)
+        self.receive_note = label("", wrap=True)
+        lay.addWidget(self.receive_note)
+        lay.addWidget(
+            label(
+                "DICOM sending has no password and is not encrypted. Use it on the hospital's own "
+                "network only, never across the internet. The machine's engineer enters this "
+                "computer's address, port and name on the machine as a storage destination.",
+                "mut",
+                wrap=True,
+            )
+        )
+        return box
+
+    def _apply_receive(self) -> None:
+        try:
+            port = int(self.receive_port.text().strip())
+        except ValueError:
+            port = dicom_receive.DEFAULT_PORT
+        self.ctx.set_receiving(
+            self.receive.isChecked(), port, self.receive_title.text(), self.receive_only.text()
+        )
+        self._show_receive()
+
+    def _show_receive(self) -> None:
+        on, port, title, only_from = self.ctx.receive_settings()
+        for editor, text in (
+            (self.receive_port, str(port)),
+            (self.receive_title, title),
+            (self.receive_only, only_from),
+        ):
+            if editor.text() != text:
+                editor.setText(text)
+        self.receive.blockSignals(True)
+        self.receive.setChecked(on)
+        self.receive.set_pos(1.0 if on else 0.0)
+        self.receive.blockSignals(False)
+        waiting = len(dicom_receive.waiting())
+        if self.ctx.receive_problem:
+            said = f"Not receiving: {self.ctx.receive_problem}"
+        elif on:
+            where = " or ".join(dicom_receive.own_addresses()) or "this computer's network address"
+            said = (
+                f"Receiving. On the X-ray machine enter address {where}, port {port}, name {title}."
+            )
+        else:
+            said = "Off. Nothing can be sent to this computer."
+        if waiting:
+            said += f" {waiting} file{'s' * (waiting != 1)} waiting to be filed under a patient."
+        self.receive_note.setText(said)
 
     # -- the foot pedal
     def _pedal_panel(self) -> QWidget:

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QSlider,
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from catchscope import art, pedal, picture
+from catchscope import art, dicom, dicom_receive, pedal, picture
 from catchscope.capture import voice
 from catchscope.capture.demo_scope import DemoScopeCamera
 from catchscope.capture.recorder import EXTENSION, VideoRecorder
@@ -31,7 +32,7 @@ from catchscope.capture.voice import VoiceRecorder
 from catchscope.export import Include, plan_export
 from catchscope.hospital_number import load_format
 from catchscope.model import CONSULTANTS, PICTURE_TYPES, VIDEO_TYPES
-from catchscope.organs import PROCEDURES
+from catchscope.organs import PROCEDURES, ROOMS
 from catchscope.report import build_document, write_for_word, write_pdf
 from catchscope.stream import SecondScreen
 from catchscope.ui import widgets as W
@@ -92,7 +93,22 @@ class PatientScreen(Screen):
         self.number_note.setAlignment(Qt.AlignmentFlag.AlignRight)
         ll.addWidget(self.number_note)
 
-        ll.addWidget(label("Procedure", "h2"))
+        rooms = hbox(spacing=8)
+        rooms.addWidget(label("Procedure", "h2"))
+        rooms.addSpacing(10)
+        self.rooms: dict[str, QPushButton] = {}
+        self._room = ROOMS[0]
+        self._room_case: str | None = None
+        room_group = QButtonGroup(self)
+        for room in ROOMS:
+            chip = button(room, "chip", checkable=True)
+            chip.setAccessibleName(f"{room} procedures")
+            chip.clicked.connect(lambda _=False, r=room: self._pick_room(r))
+            room_group.addButton(chip)
+            rooms.addWidget(chip)
+            self.rooms[room] = chip
+        rooms.addStretch(1)
+        ll.addLayout(rooms)
         self.proc_row = hbox(spacing=12)
         self.procs: dict[str, QPushButton] = {}
         self.proc_art: dict[str, QLabel] = {}
@@ -115,7 +131,9 @@ class PatientScreen(Screen):
             b.clicked.connect(lambda _=False, k=key: self._pick_proc(k))
             group.addButton(b)
             self.procs[key], self.proc_art[key] = b, pic
-            self.proc_row.addWidget(b)
+            b.setMaximumWidth(300)
+            self.proc_row.addWidget(b, 1)
+        self.proc_row.addStretch(0)
         ll.addLayout(self.proc_row)
 
         self.consultant = QComboBox()
@@ -193,12 +211,24 @@ class PatientScreen(Screen):
     def leave(self) -> None:
         self._tidy_number()
 
+    def _pick_room(self, room: str) -> None:
+        """Show another room's procedures. Nothing is chosen until one is pressed."""
+        self._room = room
+        self._show_room()
+
+    def _show_room(self) -> None:
+        for room, chip in self.rooms.items():
+            chip.setChecked(room == self._room)
+        for key, b in self.procs.items():
+            b.setVisible(PROCEDURES[key].room == self._room)
+
     def _pick_proc(self, key: str) -> None:
         case = self.state.case
         if (case.shots or case.clips) and key != case.proc:
             self.ctx.toast("This case already has pictures, so the procedure cannot be changed.")
         else:
             case.set_procedure(key)
+        self._room = case.procedure.room
         self.refresh()
         self.ctx.refresh_header()
 
@@ -235,9 +265,12 @@ class PatientScreen(Screen):
         self.consultant.blockSignals(True)
         self.consultant.setCurrentText(case.consultant)
         self.consultant.blockSignals(False)
+        if self._room_case != case.id:  # a case opens on the room of its own procedure
+            self._room_case, self._room = case.id, case.procedure.room
         for key, b in self.procs.items():
             b.setChecked(key == case.proc)
             self.proc_art[key].setPixmap(art.organ_pixmap(PROCEDURES[key], T(), 112))
+        self._show_room()
         self._confirm()
 
 
@@ -657,7 +690,9 @@ class CaptureScreen(Screen):
         src.signal_lost.connect(self._lost)
         self.stage.frame = None
         self.stage.frozen = False
-        self.stage.octagon = isinstance(src, DemoScopeCamera)
+        case = self.state.case
+        xray = case is not None and case.procedure.xray  # an X-ray picture is never cut
+        self.stage.octagon = isinstance(src, DemoScopeCamera) and not xray
         self.freeze.setChecked(False)
         self._pedals_on()
         self.ctx.themes.set_capturing(True)
@@ -840,6 +875,9 @@ class ReviewScreen(Screen):
         head.addLayout(col, 1)
         head.addWidget(button("Compare visits", "b", on_click=self.compare))
         head.addWidget(button("Import files", "b", "usb", self._ask_import))
+        self.xray_menu = button("X-ray machine", "b", on_click=self._xray_menu)
+        self.xray_menu.setToolTip("Pictures the X-ray machine sent, or an X-ray disc or folder")
+        head.addWidget(self.xray_menu)
         self.comparison = None
         head.addWidget(button("Star one of each view", "b", on_click=self._star_each))
         ll.addLayout(head)
@@ -977,12 +1015,46 @@ class ReviewScreen(Screen):
     def _ask_import(self) -> None:
         kinds = " ".join(f"*{k}" for k in PICTURE_TYPES + VIDEO_TYPES)
         chosen, _ = QFileDialog.getOpenFileNames(
-            self, "Choose pictures and videos to bring into this case", "", f"Media ({kinds})"
+            self,
+            "Choose pictures and videos to bring into this case",
+            "",
+            f"Media ({kinds});;X-ray files, DICOM (*.dcm *);;All files (*)",
         )
         if chosen:
             self.import_files([Path(c) for c in chosen])
 
+    def _xray_menu(self) -> None:
+        menu = QMenu(self)
+        waiting = len(dicom_receive.waiting())
+        sent = menu.addAction(f"Sent by the X-ray machine ({waiting} waiting)")
+        disc = menu.addAction("X-ray disc or folder…")
+        picked = menu.exec(self.xray_menu.mapToGlobal(self.xray_menu.rect().bottomLeft()))
+        if picked is sent:
+            self.ctx.take_waiting()
+        elif picked is disc:
+            folder = QFileDialog.getExistingDirectory(self, "Choose the X-ray disc or folder")
+            if folder:
+                self.import_disc(Path(folder))
+
+    def import_disc(self, folder: Path) -> None:
+        found = dicom.find_files(folder)
+        if found:
+            self.ctx.bring_dicom(found)
+        else:
+            self.ctx.toast("No X-ray (DICOM) files were found there.")
+
     def import_files(self, paths: list[Path]) -> None:
+        # X-ray files carry a patient's name, so they go through the check of whose they are.
+        xray = [
+            p
+            for p in paths
+            if p.suffix.lower() not in PICTURE_TYPES + VIDEO_TYPES and dicom.is_dicom(p)
+        ]
+        if xray:
+            self.ctx.bring_dicom(xray)
+            paths = [p for p in paths if p not in xray]
+            if not paths:
+                return
         pictures, videos, left_out = self.state.import_files(paths)
         said = f"Brought in {pictures} picture{'s' * (pictures != 1)}"
         said += f" and {videos} video{'s' * (videos != 1)}."
@@ -1019,6 +1091,7 @@ class ReviewScreen(Screen):
 
     def _show(self, shot) -> None:
         self.canvas.image, self.canvas.marks = shot.image, shot.marks
+        self.canvas.whole = self.state.case.procedure.xray
         self.canvas.update()
 
     def refresh(self) -> None:
@@ -1106,7 +1179,8 @@ class ReportScreen(Screen):
         word = button("Edit in Word", "b", on_click=self._open_in_word)
         word.setToolTip("Save a copy of the report that Word or LibreOffice can edit")
         head.addWidget(word)
-        head.addWidget(button("All normal", "b", on_click=self._all_normal))
+        self.all_normal = button("All normal", "b", on_click=self._all_normal)
+        head.addWidget(self.all_normal)
         ll.addLayout(head)
         ll.addWidget(
             label(
@@ -1181,6 +1255,21 @@ class ReportScreen(Screen):
             bl.addWidget(ed)
             self.editors[group] = ed
             self.form.addWidget(box)
+        self.detail_edits: dict[str, QLineEdit] = {}
+        if case.procedure.details:
+            box = QWidget()
+            grid = QGridLayout(box)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setHorizontalSpacing(16)
+            grid.setVerticalSpacing(12)
+            for i, (key, caption, example) in enumerate(case.procedure.details):
+                ed = QLineEdit()
+                ed.setPlaceholderText(example)
+                ed.textChanged.connect(lambda v, k=key: self._typed_detail(k, v))
+                grid.addWidget(field(caption, ed), i // 2, i % 2)
+                self.detail_edits[key] = ed
+            self.form.addWidget(label("Procedure record", size=19, weight=700))
+            self.form.addWidget(box)
         self.conclusion = text_area(3, "Your conclusion, in your words")
         self.conclusion.textChanged.connect(self._typed_conclusion)
         cap = field("Conclusion and advice", self.conclusion)
@@ -1195,6 +1284,10 @@ class ReportScreen(Screen):
     def _typed(self, group: str, editor: QPlainTextEdit) -> None:
         case = self.state.case
         case.texts[group] = editor.toPlainText()
+        self._unsign()
+
+    def _typed_detail(self, key: str, value: str) -> None:
+        self.state.case.details[key] = value
         self._unsign()
 
     def _typed_conclusion(self) -> None:
@@ -1357,7 +1450,10 @@ class ReportScreen(Screen):
             chip.setChecked(opt in case.finds.get(group, []))
         for group, ed in self.editors.items():
             set_text(ed, case.texts.get(group, ""))
+        for key, ed in self.detail_edits.items():
+            set_text(ed, case.details.get(key, ""))
         set_text(self.conclusion, case.conclusion)
+        self.all_normal.setVisible(any("Normal" in opts for _, opts in case.procedure.groups))
         self._fill_voice()
         self._buttons()
         self.update_preview()

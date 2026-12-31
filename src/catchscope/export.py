@@ -118,7 +118,9 @@ def plan_export(
                         raise OSError(f"{name} did not copy correctly")
                 else:  # sample pictures, or pictures with marks drawn on a copy
                     image = (
-                        marked_image(shot, shot.image.width(), octagon=False)
+                        marked_image(
+                            shot, shot.image.width(), octagon=False, whole=case.procedure.xray
+                        )
                         if shot.marks
                         else shot.image
                     )
@@ -147,6 +149,21 @@ def plan_export(
                 raise OSError(f"{name} did not copy correctly")
 
         steps.append((f"Spoken note {i}", copy_note))
+    # The X-ray machine's own files go along with the pictures and videos made from them,
+    # so the next hospital can open them in its own X-ray viewer.
+    originals = sorted((case.folder / "dicom").glob("*.dcm")) if not case.sample else []
+    if originals and (include.pictures or include.videos):
+
+        def copy_originals() -> None:
+            out_dir = target / "dicom"
+            out_dir.mkdir()
+            for source in originals:
+                out = out_dir / source.name
+                shutil.copyfile(source, out)
+                if _digest(out) != _digest(source):
+                    raise OSError(f"{source.name} did not copy correctly")
+
+        steps.append((f"X-ray originals ({len(originals)})", copy_originals))
     if include.viewer:
 
         def write_viewer() -> None:

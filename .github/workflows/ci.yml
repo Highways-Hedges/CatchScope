@@ -56,6 +56,15 @@ jobs:
         if: runner.os == 'macOS'
         run: ./dist/CatchScope.app/Contents/MacOS/CatchScope --quit-after-ms 3000
 
+      - name: Check the built app can read X-ray (DICOM) pictures (Linux, Windows)
+        if: runner.os != 'macOS'
+        shell: bash
+        run: ./dist/CatchScope/CatchScope --check-dicom
+
+      - name: Check the built app can read X-ray (DICOM) pictures (macOS)
+        if: runner.os == 'macOS'
+        run: ./dist/CatchScope.app/Contents/MacOS/CatchScope --check-dicom
+
       - name: Keep the built app
         uses: actions/upload-artifact@v4
         with:

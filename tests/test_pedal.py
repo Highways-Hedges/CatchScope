@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtTest import QTest
 
 from catchscope import pedal
@@ -10,6 +10,8 @@ from catchscope.ui.learn_pedal import LearnPedal
 from catchscope.ui.main_window import MainWindow
 
 Key = Qt.Key
+# Each system has its own name for a key: "Ctrl+B" on Windows and Linux, "⌘B" on a Mac.
+CTRL_B = QKeySequence("Ctrl+B").toString(QKeySequence.SequenceFormat.NativeText)
 
 
 def key_code(key) -> int:
@@ -88,11 +90,11 @@ def test_learning_a_pedal_and_choosing_what_it_does(qtbot):
     box = s.learning
     assert not box.choices[pedal.PHOTO].isVisible()
     QTest.keyClick(box, Key.Key_B, Qt.KeyboardModifier.ControlModifier)
-    assert "Ctrl+B" in box.title.text()
+    assert CTRL_B in box.title.text()
     box.choices[pedal.VIDEO].click()
     assert [(p.name, p.action) for p in pedal.load_pedals()] == [
         ("F5", pedal.PHOTO),
-        ("Ctrl+B", pedal.VIDEO),
+        (CTRL_B, pedal.VIDEO),
     ]
     assert len(s.pedal_chips) == 2
 
@@ -101,7 +103,7 @@ def test_learning_a_pedal_and_choosing_what_it_does(qtbot):
     assert pedal.load_pedals()[0].action == pedal.VIDEO
     s.pedal_removes[0].click()
     qtbot.waitUntil(lambda: len(s.pedal_chips) == 1, timeout=1000)
-    assert [p.name for p in pedal.load_pedals()] == ["Ctrl+B"]
+    assert [p.name for p in pedal.load_pedals()] == [CTRL_B]
     w.close()
 
 
