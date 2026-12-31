@@ -18,7 +18,7 @@ def new_case(state: AppState) -> Case:
 
 
 def test_every_procedure_has_views_and_findings():
-    assert set(PROCEDURES) == {"egd", "colo", "bron", "lap"}
+    assert {"egd", "colo", "bron", "lap"} <= set(PROCEDURES)
     for proc in PROCEDURES.values():
         assert len(proc.sites) >= 6
         assert proc.groups

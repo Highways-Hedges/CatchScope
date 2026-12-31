@@ -95,6 +95,7 @@ class Case:
     kept_in: Path | None = None  # set when the case was loaded from disk
     finds: dict[str, list[str]] = field(default_factory=dict)
     texts: dict[str, str] = field(default_factory=dict)
+    details: dict[str, str] = field(default_factory=dict)  # see Procedure.details
     conclusion: str = ""
     signed: bool = False
     signed_at: datetime | None = None
@@ -174,7 +175,16 @@ class Case:
         self.shots.clear()
         self.finds.clear()
         self.texts.clear()
+        self.details.clear()
         self.signed = False
+
+    def detail_lines(self) -> list[tuple[str, str]]:
+        """The filled-in extra lines of this procedure, as (caption, text)."""
+        return [
+            (caption, self.details[key].strip())
+            for key, caption, _ in self.procedure.details
+            if self.details.get(key, "").strip()
+        ]
 
     def tap_finding(self, group: str, option: str) -> None:
         chosen = toggle_finding(self.finds.get(group, []), option)
@@ -183,9 +193,10 @@ class Case:
         self.signed = False
 
     def all_normal(self) -> None:
-        for group, _ in self.procedure.groups:
-            self.finds[group] = ["Normal"]
-            self.texts[group] = sentence_for(["Normal"])
+        for group, options in self.procedure.groups:
+            if "Normal" in options:  # "what was done" has no normal
+                self.finds[group] = ["Normal"]
+                self.texts[group] = sentence_for(["Normal"])
         self.signed = False
 
     def report_lines(self) -> list[tuple[str, str]]:
@@ -201,6 +212,8 @@ _SAMPLES = (
     ("6:00 PM", "Joseph Lobo", "63, male", "H-20420", "bron", "Dr Fernandes", WAITING),
     ("6:30 PM", "Meena Pillai", "51, female", "H-20388", "colo", "Dr Rao", WAITING),
     ("7:15 PM", "Tashi Dorje", "29, male", "H-20425", "lap", "Dr Negi", WAITING),
+    ("7:45 PM", "Gurpreet Sandhu", "61, male", "H-20431", "cag", "Dr Fernandes", REPORT_DUE),
+    ("8:15 PM", "Lakshmi Nair", "72, female", "H-20436", "carm", "Dr Negi", WAITING),
 )
 CONSULTANTS = ("Dr Rao", "Dr Negi", "Dr Fernandes")
 

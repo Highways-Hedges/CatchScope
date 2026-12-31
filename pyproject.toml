@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "catchscope"
 dynamic = ["version"]
-description = "Open source endoscopy video and image capture with reporting"
+description = "Open source endoscopy and X-ray video and image capture with reporting"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]

@@ -118,7 +118,9 @@ def plan_export(
                         raise OSError(f"{name} did not copy correctly")
                 else:  # sample pictures, or pictures with marks drawn on a copy
                     image = (
-                        marked_image(shot, shot.image.width(), octagon=False)
+                        marked_image(
+                            shot, shot.image.width(), octagon=False, whole=case.procedure.xray
+                        )
                         if shot.marks
                         else shot.image
                     )

@@ -1,7 +1,8 @@
 # CatchScope
 
-Open source video and image capture for endoscopy: bronchoscopy, gastroscopy,
-colonoscopy and laparoscopy. It runs on Linux, Windows and macOS.
+Open source video and image capture for endoscopy (bronchoscopy, gastroscopy,
+colonoscopy and laparoscopy) and for X-ray rooms: angiograms in the cath lab and
+the C-arm in orthopaedic theatre. It runs on Linux, Windows and macOS.
 
 **Status: pre-alpha.** The redesigned interface is in place and can be tried
 with a drawn demo picture. It is not ready for patients.
@@ -10,6 +11,11 @@ What works today:
 
 - Six themes (Theatre is the default). The area around the live picture stays black in all of them.
 - The five steps of a case: Patient, Capture, Pick, Report, Hand over.
+- Three rooms on the Patient step: Endoscopy, Cath lab (coronary, leg, brain and other
+  angiograms) and Orthopaedic theatre (C-arm surgery). The X-ray rooms take the picture from the
+  machine's video output through the same capture card. X-ray pictures are shown and printed
+  whole, never cut to the endoscope shape, and the report has lines for the access site,
+  contrast, screening time, radiation dose and implants, typed in by the doctor.
 - Photos, saved at once as lossless PNG files, and a view map that fills as you go.
 - Video recording (button or the R key) to Matroska files with MPEG-4 video. A recording cut
   short by a crash still plays up to the last part written to disk. VLC plays these files.
@@ -43,15 +49,18 @@ What does not work yet:
 - Capture cards beyond what the computer lists as a camera (that path is untested on real hardware).
 - Logins, encryption of saved cases, CD or DVD burning, and the hospital system link.
 - Sound in videos and H.264 video.
-- Six patients on the list are samples. The organ maps and the ready-made report
+- DICOM: pictures sent by an X-ray machine over the network, and DICOM files and discs, cannot
+  be read yet. The X-ray rooms have not been tried on a real angiography machine or C-arm.
+- Eight patients on the list are samples. The organ and vessel maps and the ready-made report
   sentences are drafts awaiting a consultant's check.
 
 ## Intended use
 
-CatchScope records, stores and reports the pictures an endoscope produces. It
-is a documentation tool. It does not diagnose, does not measure for treatment
-and does not control the endoscope. The live clinical picture must always come
-from the endoscope's own monitor.
+CatchScope records, stores and reports the pictures an endoscope, an
+angiography machine or a C-arm produces. It is a documentation tool. It does
+not diagnose, does not measure for treatment and does not control the endoscope
+or the X-ray machine. The live clinical picture must always come from the
+machine's own monitor.
 
 CatchScope comes with no warranty. A hospital that uses it is responsible for
 checking it in its own setting. See [docs/intended-use.md](docs/intended-use.md).

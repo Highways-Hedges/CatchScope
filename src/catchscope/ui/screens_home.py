@@ -129,7 +129,7 @@ class TodayScreen(Screen):
         ll.addWidget(scroll(self.rows_host), 1)
         ll.addWidget(
             label(
-                "The six patients here at the start are samples. Patients you add are saved on "
+                "The eight patients here at the start are samples. Patients you add are saved on "
                 "this computer and stay on this list for the day. Older ones are in the Library.",
                 "mut",
                 wrap=True,

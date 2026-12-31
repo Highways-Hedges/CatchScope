@@ -661,6 +661,7 @@ class MarkCanvas(QWidget):
         self.image: QImage | None = None
         self.marks: list = []
         self.bright = False
+        self.whole = False  # X-ray pictures: shown whole on black, nothing cut off
 
     def heightForWidth(self, w: int) -> int:  # noqa: N802
         return round(min(w - 20, 420) / 1.2) + 20
@@ -698,8 +699,15 @@ class MarkCanvas(QWidget):
             return
         r = self.picture_rect()
         p.save()
-        p.setClipPath(art.oct_path(r))
-        p.drawImage(r, art.crop_to_aspect(self.image))
+        if self.whole:
+            from catchscope.report import whole_rect
+
+            p.setClipRect(r)
+            p.fillRect(r, QColor("#000000"))
+            p.drawImage(whole_rect(self.image, r), self.image)
+        else:
+            p.setClipPath(art.oct_path(r))
+            p.drawImage(r, art.crop_to_aspect(self.image))
         if self.bright:
             p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
             p.fillRect(r, QColor(60, 60, 60))

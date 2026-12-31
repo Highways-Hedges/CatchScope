@@ -8,7 +8,9 @@ from catchscope import APP_NAME, __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="catchscope", description=f"{APP_NAME} endoscopy capture")
+    parser = argparse.ArgumentParser(
+        prog="catchscope", description=f"{APP_NAME} endoscopy and X-ray capture"
+    )
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     parser.add_argument(
         "--quit-after-ms",
