@@ -77,9 +77,13 @@ class VideoRecorder(QObject):
         self.recording = True
         self._recorder.record()
 
-    def add_frame(self, image: QImage) -> None:
+    def add_frame(self, image: QImage, at: int | None = None) -> bool:
+        """Send one frame. ``at`` is its time in millionths of a second; left out, it is now.
+
+        Returns False when the encoder was too busy to take the frame.
+        """
         if not self.recording or image.isNull():
-            return
+            return False
         from PySide6.QtCore import Qt
         from PySide6.QtMultimedia import QVideoFrame
 
@@ -90,13 +94,15 @@ class VideoRecorder(QObject):
                 Qt.TransformationMode.SmoothTransformation,
             )
         frame = QVideoFrame(image.convertToFormat(QImage.Format.Format_RGBX8888))
-        at = int((time.monotonic() - self._started) * 1_000_000)
+        if at is None:
+            at = int((time.monotonic() - self._started) * 1_000_000)
         frame.setStartTime(at)
         frame.setEndTime(at + 40_000)
         if self._input.sendVideoFrame(frame):
             self.frames += 1
-        else:
-            self.dropped += 1
+            return True
+        self.dropped += 1
+        return False
 
     def stop(self) -> float:
         """Finish the file. Returns the length of the recording in seconds."""
@@ -122,3 +128,39 @@ class VideoRecorder(QObject):
         if self.recording:
             self.stop()
             self.failed.emit(text or "The recording stopped because of an error")
+
+
+def write_video(images: list[QImage], path: Path, fps: float = 15.0) -> float:
+    """Write pictures that already exist as a video, for example an X-ray run from DICOM.
+
+    Unlike a live recording nothing may be dropped, so each frame is offered
+    again until the encoder takes it. Returns the length in seconds.
+    """
+    if not images:
+        raise ValueError("there are no pictures to write")
+    fps = fps if fps >= 1 else 15.0
+    recorder = VideoRecorder()
+    problems: list[str] = []
+    recorder.failed.connect(problems.append)
+    recorder.start(path, images[0].size(), fps)
+    loop = QEventLoop()
+    step = 1_000_000 / fps
+    give_up = time.monotonic() + 30 + len(images) * 0.5
+    for i, image in enumerate(images):
+        while recorder.recording and not recorder.add_frame(image, int(i * step)):
+            if time.monotonic() > give_up:
+                recorder.stop()
+                raise OSError("The video encoder stopped taking pictures")
+            QTimer.singleShot(5, loop.quit)  # let the encoder work, then offer the frame again
+            loop.exec()
+        if problems:
+            break
+    QTimer.singleShot(50, loop.quit)
+    loop.exec()
+    recorder.stop()
+    recorder.deleteLater()
+    if problems:
+        raise OSError(problems[0])
+    if not path.exists() or path.stat().st_size == 0:
+        raise OSError(f"The video could not be written to {path}")
+    return len(images) / fps

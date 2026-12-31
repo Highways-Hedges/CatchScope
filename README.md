@@ -16,6 +16,13 @@ What works today:
   machine's video output through the same capture card. X-ray pictures are shown and printed
   whole, never cut to the endoscope shape, and the report has lines for the access site,
   contrast, screening time, radiation dose and implants, typed in by the doctor.
+- DICOM from X-ray machines. Switch on "Receive from the X-ray machine" in Settings and the
+  machine can send pictures over the hospital network; DICOM files, discs and folders can be
+  brought in on the Pick step. A single picture becomes a photo, a run becomes a video, and a
+  dose report fills the dose and screening time on the report. Pictures go into the open case
+  only when the patient number matches; anything else waits and is added only if someone says so.
+  The machine's own files are kept untouched with the case and copied at hand-over. Receiving is
+  off by default, has no password and no encryption, and is for the hospital's own network only.
 - Photos, saved at once as lossless PNG files, and a view map that fills as you go.
 - Video recording (button or the R key) to Matroska files with MPEG-4 video. A recording cut
   short by a crash still plays up to the last part written to disk. VLC plays these files.
@@ -49,8 +56,10 @@ What does not work yet:
 - Capture cards beyond what the computer lists as a camera (that path is untested on real hardware).
 - Logins, encryption of saved cases, CD or DVD burning, and the hospital system link.
 - Sound in videos and H.264 video.
-- DICOM: pictures sent by an X-ray machine over the network, and DICOM files and discs, cannot
-  be read yet. The X-ray rooms have not been tried on a real angiography machine or C-arm.
+- The X-ray rooms and DICOM have been tried with made-up test pictures only, not on a real
+  angiography machine or C-arm. Sending pictures on to a hospital picture archive (PACS) and
+  asking a machine for its worklist are not built. Pictures made from DICOM are 8-bit copies
+  for the record; the kept DICOM file is the original.
 - Eight patients on the list are samples. The organ and vessel maps and the ready-made report
   sentences are drafts awaiting a consultant's check.
 

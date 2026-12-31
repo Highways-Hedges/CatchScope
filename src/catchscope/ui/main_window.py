@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
@@ -16,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from catchscope import APP_NAME, INTENDED_USE, __version__, art
+from catchscope import APP_NAME, INTENDED_USE, __version__, art, dicom, dicom_receive
 from catchscope.capture import system_camera
 from catchscope.capture.demo_scope import DemoScopeCamera
 from catchscope.capture.source import FrameSource
@@ -175,6 +177,20 @@ class MainWindow(QMainWindow):
         self._autosave.start()
         self._told_problem = ""
 
+        # Pictures an X-ray machine sends over the network. Off unless switched on in Settings.
+        self.receiver = dicom_receive.Receiver(self)
+        self.receiver.arrived.connect(self._dicom_arrived)
+        self.receive_problem = ""
+        self._arrivals: list[Path] = []
+        self._bringing = False
+        self._arrival_timer = QTimer(self)
+        self._arrival_timer.setSingleShot(True)
+        self._arrival_timer.setInterval(400)
+        self._arrival_timer.timeout.connect(self._file_arrivals)
+        self.ask_other_patient = self._ask_other_patient
+        if self.receive_settings()[0]:
+            self.receive_problem = self.set_receiving(*self.receive_settings())
+
         self.themes.changed.connect(self._theme_changed)
         self.state.changed.connect(self._state_changed)
         self.apply_theme()
@@ -229,6 +245,8 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(screen)
         self._sync_chrome()
         screen.enter()
+        if name in ("capture", "review"):
+            self.take_waiting(quiet=True)
         if shot is not None:
             self._crossfade(shot)
 
@@ -445,6 +463,181 @@ class MainWindow(QMainWindow):
         self._place_floaters()
         self._toast_timer.start(2600)
 
+    # ------------------------------------------------- X-ray machine (DICOM)
+    def receive_settings(self) -> tuple[bool, int, str, str]:
+        """(on, port, this computer's name, the only machine allowed or "")."""
+        s = settings()
+        try:
+            port = int(s.value("dicom/port", dicom_receive.DEFAULT_PORT))
+        except (TypeError, ValueError):
+            port = dicom_receive.DEFAULT_PORT
+        return (
+            str(s.value("dicom/receive", "false")).lower() == "true",
+            port,
+            dicom_receive.tidy_title(str(s.value("dicom/title", dicom_receive.DEFAULT_TITLE))),
+            str(s.value("dicom/only_from", "") or ""),
+        )
+
+    def set_receiving(self, on: bool, port: int, title: str, only_from: str = "") -> str:
+        """Remember the choice and start or stop listening. Returns the problem, or ""."""
+        s = settings()
+        s.setValue("dicom/receive", "true" if on else "false")
+        s.setValue("dicom/port", port)
+        s.setValue("dicom/title", dicom_receive.tidy_title(title))
+        s.setValue("dicom/only_from", only_from.strip())
+        self.receiver.stop()
+        self.receive_problem = ""
+        if on:
+            try:
+                self.receiver.start(port, title, only_from)
+            except (OSError, ImportError) as err:
+                self.receive_problem = str(err)
+        return self.receive_problem
+
+    def _dicom_arrived(self, path: str) -> None:
+        # A machine sends a whole run of files at once: wait for a pause, then file them together.
+        self._arrivals.append(Path(path))
+        self._arrival_timer.start()
+
+    def _file_arrivals(self) -> None:
+        if self._bringing:  # still writing the last lot; look again shortly
+            self._arrival_timer.start()
+            return
+        paths, self._arrivals = self._arrivals, []
+        case = self.state.case
+        in_case = case is not None and self.screen_name in self.steps
+        mine: list[Path] = []
+        others: set[str] = set()
+        for path in paths:
+            try:
+                info = dicom.read_info(path)
+            except ValueError:
+                others.add("a file that could not be read")
+                continue
+            if in_case and dicom.same_patient(case.number, info.patient_id):
+                mine.append(path)
+            else:
+                others.add(info.who)
+        if mine:
+            self.bring_dicom(mine, waiting=True, checked=True)
+        if others:
+            self.toast(
+                f"The X-ray machine sent pictures for {'; '.join(sorted(others))}. They are "
+                "waiting: open that patient and they come in at the Pick step."
+            )
+
+    def take_waiting(self, quiet: bool = False) -> None:
+        """File what is waiting from the X-ray machine under the open case.
+
+        Pictures whose patient number matches the case come in at once. With
+        ``quiet`` the others are left alone; otherwise the user is asked.
+        """
+        case = self.state.case
+        if case is None or self._bringing:
+            return
+        paths = dicom_receive.waiting()
+        if quiet:
+            mine = []
+            for path in paths:
+                try:
+                    if dicom.same_patient(case.number, dicom.read_info(path).patient_id):
+                        mine.append(path)
+                except ValueError:
+                    pass
+            if mine:
+                self.bring_dicom(mine, waiting=True, checked=True)
+            return
+        if not paths:
+            self.toast(
+                "Nothing is waiting from the X-ray machine."
+                if self.receiver.running
+                else "Nothing is waiting. Receiving from the X-ray machine is off in Settings."
+            )
+            return
+        self.bring_dicom(paths, waiting=True)
+
+    def bring_dicom(self, paths: list[Path], waiting: bool = False, checked: bool = False) -> None:
+        """Bring DICOM files into the open case, after checking whose they are.
+
+        Files for another patient number are only added if the user says so.
+        ``waiting`` files came over the network and are removed from the
+        waiting folder once they are safely in the case.
+        """
+        case = self.state.case
+        if case is None or self._bringing:
+            return
+        mine: list[Path] = []
+        others: dict[str, list[Path]] = {}
+        unread = 0
+        for path in paths:
+            try:
+                info = dicom.read_info(path)
+            except ValueError:
+                unread += 1
+                continue
+            if checked or dicom.same_patient(case.number, info.patient_id):
+                mine.append(path)
+            else:
+                others.setdefault(info.who, []).append(path)
+        left = 0
+        for who, theirs in others.items():
+            answer = self.ask_other_patient(who, len(theirs), waiting)
+            if answer == "add":
+                mine += theirs
+            elif answer == "delete" and waiting:
+                for path in theirs:
+                    path.unlink(missing_ok=True)
+            else:
+                left += len(theirs)
+        pictures = videos = 0
+        self._bringing = True  # making a video lets other events run; keep them from piling in
+        try:
+            for path in mine:
+                try:
+                    added = self.state.import_dicom(path)
+                except (ValueError, OSError):
+                    unread += 1
+                    continue
+                pictures += added[0]
+                videos += added[1]
+                if waiting:
+                    path.unlink(missing_ok=True)
+        finally:
+            self._bringing = False
+        said = f"From the X-ray machine: {pictures} picture{'s' * (pictures != 1)}"
+        said += f" and {videos} video{'s' * (videos != 1)}."
+        if left:
+            said += f" {left} for another patient left {'waiting' if waiting else 'out'}."
+        if unread:
+            said += f" {unread} could not be read."
+        self.toast(said)
+
+    def _ask_other_patient(self, who: str, count: int, waiting: bool) -> str:
+        """Ask before pictures named for someone else go into this case."""
+        case = self.state.case
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("These pictures name another patient")
+        box.setText(
+            f"{count} X-ray file{'s' * (count != 1)} carry the name and number: {who}.\n\n"
+            f"The open case is {case.name}, {case.number}.\n\n"
+            "Add them to this case only if you are sure they belong to this patient."
+        )
+        add = box.addButton("Add to this case", QMessageBox.ButtonRole.AcceptRole)
+        leave = box.addButton(
+            "Leave them waiting" if waiting else "Leave them out", QMessageBox.ButtonRole.RejectRole
+        )
+        delete = (
+            box.addButton("Delete them", QMessageBox.ButtonRole.DestructiveRole)
+            if waiting
+            else None
+        )
+        box.setDefaultButton(leave)
+        box.exec()
+        if box.clickedButton() is add:
+            return "add"
+        return "delete" if delete is not None and box.clickedButton() is delete else "leave"
+
     def about_text(self) -> str:
         return (
             f"{APP_NAME} {__version__}\n\n{INTENDED_USE}\n\n"
@@ -490,4 +683,5 @@ class MainWindow(QMainWindow):
             self.screens[self.screen_name].leave()
         self.save_now()
         self.source.stop()
+        self.receiver.stop()
         super().closeEvent(event)

@@ -28,6 +28,13 @@ if __name__ == "__main__":
             "--hidden-import=PySide6.QtMultimedia",
             "--hidden-import=PySide6.QtPrintSupport",
             "--hidden-import=PySide6.QtSvg",
+            "--hidden-import=PySide6.QtNetwork",
+            # DICOM libraries find their parts at run time, so they are bundled whole.
+            "--collect-all=pydicom",
+            "--collect-all=pynetdicom",
+            "--collect-all=pylibjpeg",
+            "--collect-all=libjpeg",
+            "--collect-all=openjpeg",
             "--exclude-module=PySide6.QtWebEngineCore",
             "--exclude-module=PySide6.QtWebEngineWidgets",
             "--exclude-module=PySide6.QtQml",

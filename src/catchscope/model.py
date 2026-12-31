@@ -385,6 +385,8 @@ class AppState(QObject):
         """
         import shutil
 
+        from catchscope import dicom
+
         case = self.case
         if case is None:
             raise RuntimeError("no case is open")
@@ -393,7 +395,11 @@ class AppState(QObject):
         for path in paths:
             kind = path.suffix.lower()
             try:
-                if kind in PICTURE_TYPES:
+                if kind not in PICTURE_TYPES + VIDEO_TYPES and dicom.is_dicom(path):
+                    added = self.import_dicom(path)
+                    pictures += added[0]
+                    videos += added[1]
+                elif kind in PICTURE_TYPES:
                     image = QImage(str(path))
                     if image.isNull():
                         raise ValueError("not a readable picture")
@@ -411,6 +417,63 @@ class AppState(QObject):
             except (OSError, ValueError):
                 left_out.append(path.name)
         return pictures, videos, left_out
+
+    def import_dicom(self, path: Path) -> tuple[int, int]:
+        """Bring one DICOM file into the open case. Returns (pictures, videos) added.
+
+        A single picture becomes a photo and a run becomes a video. A dose
+        report fills the dose and screening time on the report where they are
+        still empty. The DICOM file itself is kept, untouched, in the case's
+        ``dicom`` folder. Raises ValueError when the file cannot be read.
+        """
+        import shutil
+
+        from catchscope import dicom
+
+        case = self.case
+        if case is None:
+            raise RuntimeError("no case is open")
+        info = dicom.read_info(path)
+        pictures = videos = 0
+        if info.frames == 0:
+            if not info.dose_report:
+                raise ValueError(f"{path.name} holds no picture")
+            found = dicom.read_dose(path)
+            wanted = {key for key, _, _ in case.procedure.details}
+            for key, text in found.items():
+                if key in wanted and not case.details.get(key, "").strip():
+                    case.details[key] = f"{text} (from the machine)"
+                    case.signed = False
+        else:
+            images = dicom.read_pictures(path)
+            name = (info.title or "X-ray picture")[:60]
+            if len(images) == 1:
+                self.add_shot(images[0], site=-1, name=name)
+                pictures = 1
+            else:
+                from catchscope.capture.recorder import EXTENSION, write_video
+
+                case.folder.mkdir(parents=True, exist_ok=True)
+                number = len(case.clips) + 1
+                out = case.folder / f"video {number:02d} {uuid.uuid4().hex[:6]}{EXTENSION}"
+                try:
+                    seconds = write_video(images, out, info.fps)
+                except (OSError, ImportError, RuntimeError):
+                    # No video could be made: keep the middle of the run as a photo instead.
+                    out.unlink(missing_ok=True)
+                    self.add_shot(images[len(images) // 2], site=-1, name=name)
+                    pictures = 1
+                else:
+                    self.add_clip(out, seconds)
+                    videos = 1
+        kept = case.folder / "dicom"
+        kept.mkdir(parents=True, exist_ok=True)
+        target = kept / f"{safe_name(info.uid or uuid.uuid4().hex)}.dcm"
+        if not target.exists():
+            shutil.copyfile(path, target)
+        case.started = True
+        self.changed.emit()
+        return pictures, videos
 
     def remove_shot(self, shot_id: str) -> None:
         """Take a picture out of the case. The saved file is kept on disk."""

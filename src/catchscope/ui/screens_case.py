@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QSlider,
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from catchscope import art, pedal, picture
+from catchscope import art, dicom, dicom_receive, pedal, picture
 from catchscope.capture import voice
 from catchscope.capture.demo_scope import DemoScopeCamera
 from catchscope.capture.recorder import EXTENSION, VideoRecorder
@@ -874,6 +875,9 @@ class ReviewScreen(Screen):
         head.addLayout(col, 1)
         head.addWidget(button("Compare visits", "b", on_click=self.compare))
         head.addWidget(button("Import files", "b", "usb", self._ask_import))
+        self.xray_menu = button("X-ray machine", "b", on_click=self._xray_menu)
+        self.xray_menu.setToolTip("Pictures the X-ray machine sent, or an X-ray disc or folder")
+        head.addWidget(self.xray_menu)
         self.comparison = None
         head.addWidget(button("Star one of each view", "b", on_click=self._star_each))
         ll.addLayout(head)
@@ -1011,12 +1015,46 @@ class ReviewScreen(Screen):
     def _ask_import(self) -> None:
         kinds = " ".join(f"*{k}" for k in PICTURE_TYPES + VIDEO_TYPES)
         chosen, _ = QFileDialog.getOpenFileNames(
-            self, "Choose pictures and videos to bring into this case", "", f"Media ({kinds})"
+            self,
+            "Choose pictures and videos to bring into this case",
+            "",
+            f"Media ({kinds});;X-ray files, DICOM (*.dcm *);;All files (*)",
         )
         if chosen:
             self.import_files([Path(c) for c in chosen])
 
+    def _xray_menu(self) -> None:
+        menu = QMenu(self)
+        waiting = len(dicom_receive.waiting())
+        sent = menu.addAction(f"Sent by the X-ray machine ({waiting} waiting)")
+        disc = menu.addAction("X-ray disc or folder…")
+        picked = menu.exec(self.xray_menu.mapToGlobal(self.xray_menu.rect().bottomLeft()))
+        if picked is sent:
+            self.ctx.take_waiting()
+        elif picked is disc:
+            folder = QFileDialog.getExistingDirectory(self, "Choose the X-ray disc or folder")
+            if folder:
+                self.import_disc(Path(folder))
+
+    def import_disc(self, folder: Path) -> None:
+        found = dicom.find_files(folder)
+        if found:
+            self.ctx.bring_dicom(found)
+        else:
+            self.ctx.toast("No X-ray (DICOM) files were found there.")
+
     def import_files(self, paths: list[Path]) -> None:
+        # X-ray files carry a patient's name, so they go through the check of whose they are.
+        xray = [
+            p
+            for p in paths
+            if p.suffix.lower() not in PICTURE_TYPES + VIDEO_TYPES and dicom.is_dicom(p)
+        ]
+        if xray:
+            self.ctx.bring_dicom(xray)
+            paths = [p for p in paths if p not in xray]
+            if not paths:
+                return
         pictures, videos, left_out = self.state.import_files(paths)
         said = f"Brought in {pictures} picture{'s' * (pictures != 1)}"
         said += f" and {videos} video{'s' * (videos != 1)}."
